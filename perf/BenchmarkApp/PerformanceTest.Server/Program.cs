@@ -36,6 +36,11 @@ builder.ConfigureEndpoint();
 builder.Services.AddGrpc();
 builder.Services.AddMagicOnion();
 builder.Services.AddSingleton(TimeProvider.System);
+#if MAGICONION_NUGET_SERVER
+// MagicOnion 6 does not register the Multicaster provider used by the benchmark service.
+builder.Services.AddSingleton<Cysharp.Runtime.Multicast.IMulticastGroupProvider>(_ =>
+    new Cysharp.Runtime.Multicast.InMemory.InMemoryGroupProvider(Cysharp.Runtime.Multicast.InMemory.DynamicInMemoryProxyFactory.Instance));
+#endif
 builder.Services.AddSingleton<PerfGroupService>();
 builder.Services.AddSingleton<ServerRoundMeasurements>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerRoundMeasurements>());
