@@ -1,0 +1,24 @@
+name: Benchmark v2
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 23 * * *'
+
+permissions: {}
+concurrency:
+  group: magiconion-benchmark-v2
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    if: >-
+      ${{ github.repository == 'Cysharp/MagicOnion' && github.ref == 'refs/heads/main' &&
+      vars.BENCHMARK_V2_ENABLED == 'true' && vars.BENCHMARK_V2_SCHEDULE_ENABLED == 'true' }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: Cysharp/Actions/.github/workflows/benchmark-schedule-v2.yaml@0dd4cb75f0490bd58227fba6c24d8a1c0f20883a
+    with:
+      control-commit: 0dd4cb75f0490bd58227fba6c24d8a1c0f20883a
+      configuration-commit: 0dd4cb75f0490bd58227fba6c24d8a1c0f20883a
