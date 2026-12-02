@@ -16,7 +16,7 @@ public class PerfTestControlService : ServiceBase<IPerfTestControlService>, IPer
     }
 
     /// <inheritdoc />
-    public UnaryResult<(double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory)> EndServerMeasurementAsync(string run, int round)
+    public UnaryResult<(double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory, string? Windows)> EndServerMeasurementAsync(string run, int round)
     {
         var measurements = Context.ServiceProvider.GetRequiredService<ServerRoundMeasurements>();
         return UnaryResult.FromResult(measurements.End(run, round));

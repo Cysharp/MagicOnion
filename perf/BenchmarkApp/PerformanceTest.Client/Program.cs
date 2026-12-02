@@ -173,6 +173,7 @@ async Task Main(
                 var server = result.ServerMeasurement;
                 if (server.Samples > 0)
                     writer.WriteLine(FormattableString.Invariant($"Server measurement: {measurementId} {server.ElapsedSeconds:F6} {server.Samples} {server.MaxCpu:F4} {server.AvgCpu:F4} {server.MaxMemory:F4} {server.AvgMemory:F4}"));
+                if (server.Windows is { } windows) writer.WriteLine("Server windows: " + windows);
                 writer.WriteLine($"========================================");
             }
         }
@@ -262,7 +263,7 @@ async Task<PerformanceResult> RunScenarioAsync(ScenarioType scenario, ScenarioCo
     cts.CancelAfter(TimeSpan.FromSeconds(config.Duration));
     await Task.WhenAll(tasks);
     ctx.Complete();
-    (double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory) serverMeasurement = default;
+    (double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory, string? Windows) serverMeasurement = default;
     if (serverMeasurementStarted)
     {
         try { serverMeasurement = await controlService.EndServerMeasurementAsync(measurementId!, measurementRound); }

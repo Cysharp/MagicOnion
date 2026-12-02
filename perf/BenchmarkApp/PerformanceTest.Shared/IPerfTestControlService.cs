@@ -15,7 +15,7 @@ public interface IPerfTestControlService : IService<IPerfTestControlService>
     UnaryResult<bool> BeginServerMeasurementAsync(string run, int round);
 
     /// <summary>Finishes the specified measurement and returns its server process statistics.</summary>
-    UnaryResult<(double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory)> EndServerMeasurementAsync(string run, int round);
+    UnaryResult<(double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory, string? Windows)> EndServerMeasurementAsync(string run, int round);
 
     UnaryResult SetMemoryProfilerCollectAllocationsAsync(bool enable);
     UnaryResult CreateMemoryProfilerSnapshotAsync(string name);
