@@ -1,4 +1,4 @@
-﻿using Grpc.Net.Client;
+using Grpc.Net.Client;
 using MagicOnion.Client;
 using MagicOnion.Serialization;
 using MagicOnion.Serialization.MemoryPack;
@@ -82,6 +82,8 @@ async Task Main(
         WriteLog($"IsLatestMagicOnion {serverInfo.IsLatestMagicOnion}");
     }
 
+    var measurementId = Environment.GetEnvironmentVariable("BENCHMARK_MEASUREMENT_ID");
+    var measurementRound = 0;
     var resultsByScenario = new Dictionary<ScenarioType, List<PerformanceResult>>();
     var runScenarios = GetRunScenarios(scenario);
     foreach (var scenario2 in runScenarios)
@@ -96,7 +98,7 @@ async Task Main(
                 results = new List<PerformanceResult>(10000);
                 resultsByScenario[scenario2] = results;
             }
-            var result = await RunScenarioAsync(scenario2, config, config.ChannelList, controlServiceClient, datadog);
+            var result = await RunScenarioAsync(scenario2, config, config.ChannelList, controlServiceClient, datadog, measurementId, measurementRound++);
             results.Add(result);
 
             WriteLog($"Interval 1s for next scenario...");
@@ -168,6 +170,9 @@ async Task Main(
                 writer.WriteLine($"Avg CPU Usage      : {result.Hardware.AvgCpuUsagePercent:0.00} %");
                 writer.WriteLine($"Max Memory Usage   : {result.Hardware.MaxMemoryUsageMB} MB");
                 writer.WriteLine($"Avg Memory Usage   : {result.Hardware.AvgMemoryUsageMB} MB");
+                var server = result.ServerMeasurement;
+                if (server.Samples > 0)
+                    writer.WriteLine(FormattableString.Invariant($"Server measurement: {measurementId} {server.ElapsedSeconds:F6} {server.Samples} {server.MaxCpu:F4} {server.AvgCpu:F4} {server.MaxMemory:F4} {server.AvgMemory:F4}"));
                 writer.WriteLine($"========================================");
             }
         }
@@ -182,7 +187,7 @@ async Task Main(
     WriteLog($"Benchmark completed");
 }
 
-async Task<PerformanceResult> RunScenarioAsync(ScenarioType scenario, ScenarioConfiguration config, IReadOnlyList<GrpcChannel> channels, IPerfTestControlService controlService, DatadogMetricsRecorder datadog)
+async Task<PerformanceResult> RunScenarioAsync(ScenarioType scenario, ScenarioConfiguration config, IReadOnlyList<GrpcChannel> channels, IPerfTestControlService controlService, DatadogMetricsRecorder datadog, string? measurementId, int measurementRound)
 {
     Func<IScenario> scenarioFactory = scenario switch
     {
@@ -242,14 +247,27 @@ async Task<PerformanceResult> RunScenarioAsync(ScenarioType scenario, ScenarioCo
     await controlService.CreateMemoryProfilerSnapshotAsync("Before Warmup");
     WriteLog($"Warming up...");
     await Task.Delay(TimeSpan.FromSeconds(config.Warmup));
-    ctx.Ready();
+    if (measurementId is null) ctx.Ready();
     await controlService.CreateMemoryProfilerSnapshotAsync("After Warmup/Run");
+    var serverMeasurementStarted = false;
+    if (measurementId is not null)
+    {
+        try { serverMeasurementStarted = await controlService.BeginServerMeasurementAsync(measurementId, measurementRound); }
+        catch (Grpc.Core.RpcException) { WriteLog("Server measurement could not start."); }
+        ctx.Ready();
+    }
     WriteLog("Warmup completed");
 
     WriteLog($"Running...");
     cts.CancelAfter(TimeSpan.FromSeconds(config.Duration));
     await Task.WhenAll(tasks);
     ctx.Complete();
+    (double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory) serverMeasurement = default;
+    if (serverMeasurementStarted)
+    {
+        try { serverMeasurement = await controlService.EndServerMeasurementAsync(measurementId!, measurementRound); }
+        catch (Grpc.Core.RpcException) { WriteLog("Server measurement could not finish."); }
+    }
     var threadAfter = ThreadPool.ThreadCount;
     WriteLog("Completed");
 
@@ -295,7 +313,7 @@ async Task<PerformanceResult> RunScenarioAsync(ScenarioType scenario, ScenarioCo
 
     WriteLog($"Threads (diff): {threadAfter} ({(threadAfter - threadBefore):+#;-#;0})");
 
-    return result;
+    return result with { ServerMeasurement = serverMeasurement };
 }
 
 void PrintStartupInformation(TextWriter? writer = null)

@@ -1,4 +1,4 @@
-﻿using PerformanceTest.Shared.Reporting;
+using PerformanceTest.Shared.Reporting;
 using System.Diagnostics;
 
 public class PerformanceTestRunningContext
@@ -147,5 +147,8 @@ public class PerformanceTestRunningContext
     }
 }
 
-public record PerformanceResult(int TotalRequests, double RequestsPerSecond, int Error, TimeSpan Duration, Latency Latency, HardwarePerformanceResult Hardware);
+public record PerformanceResult(int TotalRequests, double RequestsPerSecond, int Error, TimeSpan Duration, Latency Latency, HardwarePerformanceResult Hardware)
+{
+    internal (double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory) ServerMeasurement { get; init; }
+}
 public record Latency(double Mean, double P50, double P75, double P90, double P99, double Max);

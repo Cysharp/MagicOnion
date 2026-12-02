@@ -1,4 +1,4 @@
-﻿using MagicOnion.Serialization;
+using MagicOnion.Serialization;
 using MagicOnion.Serialization.MemoryPack;
 using PerformanceTest.Server;
 using PerformanceTest.Shared.Reporting;
@@ -37,6 +37,8 @@ builder.Services.AddGrpc();
 builder.Services.AddMagicOnion();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<PerfGroupService>();
+builder.Services.AddSingleton<ServerRoundMeasurements>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ServerRoundMeasurements>());
 builder.Services.AddSingleton<PerformanceTest.Shared.Reporting.DatadogMetricsRecorder>(sp =>
 {
     var configuration = sp.GetRequiredService<IConfiguration>();

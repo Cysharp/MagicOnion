@@ -1,4 +1,4 @@
-﻿using MagicOnion;
+using MagicOnion;
 using MemoryPack;
 using MessagePack;
 using System.Runtime.InteropServices;
@@ -10,6 +10,12 @@ public interface IPerfTestControlService : IService<IPerfTestControlService>
     UnaryResult<ServerInformation> GetServerInformationAsync();
     UnaryResult<(string serverMagicOnionVersion, bool enableLatestTag)> ExchangeMagicOnionVersionTagAsync(string? clientMagicOnionVersion, bool isLatestMagicOnionVersion);
     UnaryResult<string> ExchangeScenarioAsync(string scenario);
+
+    /// <summary>Starts the server measurement for the specified run and round.</summary>
+    UnaryResult<bool> BeginServerMeasurementAsync(string run, int round);
+
+    /// <summary>Finishes the specified measurement and returns its server process statistics.</summary>
+    UnaryResult<(double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory)> EndServerMeasurementAsync(string run, int round);
 
     UnaryResult SetMemoryProfilerCollectAllocationsAsync(bool enable);
     UnaryResult CreateMemoryProfilerSnapshotAsync(string name);

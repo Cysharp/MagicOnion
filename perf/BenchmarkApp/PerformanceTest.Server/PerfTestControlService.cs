@@ -1,4 +1,4 @@
-﻿using JetBrains.Profiler.Api;
+using JetBrains.Profiler.Api;
 using MagicOnion;
 using MagicOnion.Server;
 using PerformanceTest.Shared;
@@ -8,6 +8,20 @@ namespace PerformanceTest.Server;
 
 public class PerfTestControlService : ServiceBase<IPerfTestControlService>, IPerfTestControlService
 {
+    /// <inheritdoc />
+    public UnaryResult<bool> BeginServerMeasurementAsync(string run, int round)
+    {
+        var measurements = Context.ServiceProvider.GetRequiredService<ServerRoundMeasurements>();
+        return UnaryResult.FromResult(measurements.Begin(run, round));
+    }
+
+    /// <inheritdoc />
+    public UnaryResult<(double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory)> EndServerMeasurementAsync(string run, int round)
+    {
+        var measurements = Context.ServiceProvider.GetRequiredService<ServerRoundMeasurements>();
+        return UnaryResult.FromResult(measurements.End(run, round));
+    }
+
     public UnaryResult<ServerInformation> GetServerInformationAsync()
     {
         return UnaryResult.FromResult(new ServerInformation(
