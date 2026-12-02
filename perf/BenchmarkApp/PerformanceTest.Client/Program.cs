@@ -173,6 +173,8 @@ async Task Main(
                 var server = result.ServerMeasurement;
                 if (server.Samples > 0)
                     writer.WriteLine(FormattableString.Invariant($"Server measurement: {measurementId} {server.ElapsedSeconds:F6} {server.Samples} {server.MaxCpu:F4} {server.AvgCpu:F4} {server.MaxMemory:F4} {server.AvgMemory:F4}"));
+                if (result.BroadcastMeasurement is { } broadcast)
+                    writer.WriteLine(FormattableString.Invariant($"Broadcast measurement: {measurementId} {broadcast.Messages} {broadcast.EstimatedSends} {result.TotalRequests}"));
                 if (server.Windows is { } windows) writer.WriteLine("Server windows: " + windows);
                 writer.WriteLine($"========================================");
             }
@@ -220,7 +222,10 @@ async Task<PerformanceResult> RunScenarioAsync(ScenarioType scenario, ScenarioCo
         _ => throw new Exception($"Unknown Scenario: {scenario}"),
     };
 
-    var ctx = new PerformanceTestRunningContext(connectionCount: config.Channels, serverTimeout: (config.Warmup, config.Duration), datadog, scenario);
+    var ctx = new PerformanceTestRunningContext(connectionCount: config.Channels, serverTimeout: (config.Warmup, config.Duration), datadog, scenario)
+    {
+        CollectBroadcastMetrics = measurementId is not null
+    };
     using var cts = new CancellationTokenSource();
     var cleanIndex = 0;
     var threadBefore = ThreadPool.ThreadCount;
@@ -269,6 +274,9 @@ async Task<PerformanceResult> RunScenarioAsync(ScenarioType scenario, ScenarioCo
         try { serverMeasurement = await controlService.EndServerMeasurementAsync(measurementId!, measurementRound); }
         catch (Grpc.Core.RpcException) { WriteLog("Server measurement could not finish."); }
     }
+    var broadcast = ctx.BroadcastResult is { } pendingBroadcast
+        ? await pendingBroadcast.WaitAsync(TimeSpan.FromSeconds(15))
+        : ((long Messages, long EstimatedSends)?)null;
     var threadAfter = ThreadPool.ThreadCount;
     WriteLog("Completed");
 
@@ -314,7 +322,7 @@ async Task<PerformanceResult> RunScenarioAsync(ScenarioType scenario, ScenarioCo
 
     WriteLog($"Threads (diff): {threadAfter} ({(threadAfter - threadBefore):+#;-#;0})");
 
-    return result with { ServerMeasurement = serverMeasurement };
+    return result with { ServerMeasurement = serverMeasurement, BroadcastMeasurement = broadcast };
 }
 
 void PrintStartupInformation(TextWriter? writer = null)

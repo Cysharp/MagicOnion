@@ -39,7 +39,7 @@ public class BroadcastScenario : IScenario, IPerTestBroadcastHubReceiver
             
             // Use exact duration to match client-side metrics collection period
             var duration = TimeSpan.FromSeconds(ctx.DurationSeconds);
-            _ = client.BroadcastAsync(duration, TargetFps);
+            ctx.StartBroadcast(client, duration, TargetFps);
         }
         
         while (!cancellationToken.IsCancellationRequested)

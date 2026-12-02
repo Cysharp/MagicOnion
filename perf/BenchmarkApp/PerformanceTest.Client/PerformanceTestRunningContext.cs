@@ -12,6 +12,21 @@ public class PerformanceTestRunningContext
     readonly TaskCompletionSource readyTcs = new();
     readonly ProfileService profileService;
 
+    int broadcastClaimed;
+    internal Task<(long Messages, long EstimatedSends)>? BroadcastResult { get; private set; }
+    internal bool CollectBroadcastMetrics { get; init; }
+
+    internal void StartBroadcast(PerformanceTest.Shared.IPerfTestService service, TimeSpan duration, int fps)
+    {
+        if (Interlocked.Exchange(ref broadcastClaimed, 1) != 0) return;
+        if (CollectBroadcastMetrics)
+            BroadcastResult = MeasureAsync();
+        else
+            _ = service.BroadcastAsync(duration, fps);
+
+        async Task<(long, long)> MeasureAsync() => await service.BroadcastWithMetricsAsync(duration, fps);
+    }
+
     public TimeSpan Timeout { get; }
     public int DurationSeconds { get; }
 
@@ -149,6 +164,7 @@ public class PerformanceTestRunningContext
 
 public record PerformanceResult(int TotalRequests, double RequestsPerSecond, int Error, TimeSpan Duration, Latency Latency, HardwarePerformanceResult Hardware)
 {
+    internal (long Messages, long EstimatedSends)? BroadcastMeasurement { get; init; }
     internal (double ElapsedSeconds, int Samples, double MaxCpu, double AvgCpu, double MaxMemory, double AvgMemory, string? Windows) ServerMeasurement { get; init; }
 }
 public record Latency(double Mean, double P50, double P75, double P90, double P99, double Max);

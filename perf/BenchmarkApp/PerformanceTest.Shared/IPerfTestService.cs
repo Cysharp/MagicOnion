@@ -17,4 +17,10 @@ public interface IPerfTestService : IService<IPerfTestService>
     Task<ServerStreamingResult<SimpleResponse>> ServerStreamingAsync(TimeSpan timeout);
     // Broadcast
     UnaryResult<BroadcastPositionMessage> BroadcastAsync(TimeSpan timeout, int targetFps);
+
+    /// <summary>Runs a broadcast and returns its final server-side counters.</summary>
+    /// <param name="timeout">Length of the broadcast.</param>
+    /// <param name="targetFps">Target messages per second.</param>
+    /// <returns>The broadcast count and the estimated number of sends to clients.</returns>
+    UnaryResult<(long Messages, long EstimatedSends)> BroadcastWithMetricsAsync(TimeSpan timeout, int targetFps);
 }

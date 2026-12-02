@@ -85,11 +85,21 @@ public class PerfTestService(PerfGroupService group, ILogger<PerfTestService> lo
     int broadcastLock = 0;
     public async UnaryResult<BroadcastPositionMessage> BroadcastAsync(TimeSpan timeout, int targetFps)
     {
+        _ = await RunBroadcastAsync(timeout, targetFps);
+        return BroadcastPositionMessage.Cached;
+    }
+
+    /// <inheritdoc />
+    public async UnaryResult<(long Messages, long EstimatedSends)> BroadcastWithMetricsAsync(TimeSpan timeout, int targetFps)
+        => await RunBroadcastAsync(timeout, targetFps);
+
+    private async Task<(long Messages, long EstimatedSends)> RunBroadcastAsync(TimeSpan timeout, int targetFps)
+    {
         // Accept only one request at single BroadcastAsync execution. If multiple clients call simultaneously, they will be dropped.
         if (Interlocked.CompareExchange(ref broadcastLock, 1, 0) != 0)
         {
-            // another broadcast is in progress.
-            return BroadcastPositionMessage.Cached;
+            // Another broadcast is in progress.
+            return default;
         }
 
         try
@@ -134,6 +144,7 @@ public class PerfTestService(PerfGroupService group, ILogger<PerfTestService> lo
                 }
             }, ct);
 
+            ServerBroadcastMetricsResult result;
             try
             {
                 if (interval > TimeSpan.Zero)
@@ -172,7 +183,7 @@ public class PerfTestService(PerfGroupService group, ILogger<PerfTestService> lo
 
                 // Stop metrics collection and get result
                 group.MetricsContext.Stop();
-                var result = group.MetricsContext.GetResult();
+                result = group.MetricsContext.GetResult();
 
                 // Log final server-side broadcast metrics
                 logger.LogInformation(
@@ -194,7 +205,7 @@ public class PerfTestService(PerfGroupService group, ILogger<PerfTestService> lo
                 group.MetricsContext.Reset();
             }
 
-            return BroadcastPositionMessage.Cached;
+            return (result.TotalMessages, result.TotalMessagesSent);
         }
         finally
         {
