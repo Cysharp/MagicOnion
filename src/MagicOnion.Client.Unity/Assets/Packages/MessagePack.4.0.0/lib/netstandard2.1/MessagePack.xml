@@ -440,10 +440,10 @@
         </member>
         <member name="T:MessagePack.Formatters.StringInterningFormatter`2">
             <summary>
-            Reads strings through a dedup set so that repeated payload strings share one instance.
-            The set holds strong references and grows for every distinct string it ever sees, so
-            use it where the value space is known to be small (column names, enum-like tags), or
-            pass your own set to the constructor to control the sharing scope and lifetime yourself.
+            Reads strings through an intern pool so that repeated payload strings share one instance.
+            Created by <see cref="T:MessagePack.StringInterningFormatterFactory"/>, which owns the pool: the pool holds strong references
+            and grows for every distinct string it ever sees, so use it where the value space is known to be small
+            (column names, enum-like tags), or clear it through the factory.
             </summary>
         </member>
         <member name="T:MessagePack.Formatters.SurrogateFormatterFactory`2">
@@ -822,6 +822,9 @@
             128 KB (64-bit) past a successful probe, which covers the 16 unprobed levels at the heaviest shape measured.
             </summary>
         </member>
+        <member name="M:MessagePack.StringInternPool.Intern(System.ReadOnlySpan{System.Byte})">
+            <summary>Returns the pooled string for these UTF-8 bytes, decoding and adding it on the first sight.</summary>
+        </member>
         <member name="M:MessagePack.TypeKeyHashTable`1.TryAdd(System.Type,`0)">
             <summary>Adds the entry unless the type already has one.</summary>
         </member>
@@ -839,6 +842,14 @@
             A plain [MessagePackObject] type missing from a chain without the reflection tier (DefaultAot, Native AOT): the
             generator registers such a type itself, so the miss means it skipped the type or never ran, and the fix is at build
             time. A [MessagePackSerializable] declaration would not help (MsgPack022 reports it as redundant).
+            </summary>
+        </member>
+        <member name="M:MessagePack.UngeneratedObjectHint.IsGenericObject(System.Type)">
+            <summary>
+            A closed generic [MessagePackObject] type. Its generated formatter is internal to the assembly that declares the
+            definition, so only that assembly's generator closes it: the root declaration the collection-shaped advice
+            names registers nothing when it sits in another assembly (MsgPack022), which is where the type argument
+            usually lives.
             </summary>
         </member>
         <member name="T:MessagePack.KeyNamingPolicy">
@@ -998,6 +1009,11 @@
             or at a formatter type left open over the buffer pair, such as <c>typeof(MyFormatter&lt;,&gt;)</c>.
             A type-level annotation requires the source generator. A member-level annotation is honored by the reflection formatters as well.
             </summary>
+            <remarks>
+            The reflection formatters construct the named type through its public constructors, so the type carries
+            <see cref="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute"/>: a <c>typeof</c> in an attribute keeps the type and not its
+            constructors, and a trimmed application would otherwise fail with "no accessible constructor".
+            </remarks>
         </member>
         <member name="P:MessagePack.MessagePackFormatterAttribute.FactoryType">
             <summary>Factory type, or open formatter type, that provides the formatter.</summary>
@@ -1145,6 +1161,12 @@
             Maps a type to the open generic factory definition that serves it, such as <c>typeof(ListFormatterFactory&lt;&gt;)</c>,
             the type arguments to close it with, and the constructor arguments (null for parameterless). Return null to decline.
             </summary>
+            <remarks>
+            The returned definition is constructed through <see cref="T:System.Activator"/>, so the return value carries
+            <see cref="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute"/>: without it a <c>typeof</c> reference keeps the definition but the
+            trimmer removes its constructors, and the first use fails with <see cref="T:System.MissingMethodException"/>.
+            Overrides must carry the same annotation.
+            </remarks>
         </member>
         <member name="M:MessagePack.GenericFormatterFactoryBase.CreateFormatter(System.Type,System.Type,System.Type)">
             <inheritdoc/>
@@ -1308,9 +1330,10 @@
             Whether formatters that build hash-based collections such as Dictionary and HashSet use an equality comparer resistant to hash-flooding attacks.
             Covered keys: bool, char, the integer types including nint/nuint, enums, TimeSpan, Guid, DateOnly, TimeOnly, Int128, UInt128, their Nullable forms (except Nullable of an enum),
             and string (on .NET 9+ the runtime's own randomized string hashing already applies, so string keeps the default comparer). A key of any other type
-            uses its own GetHashCode: a user-defined key type should hash with HashCode.Combine (randomized per process), or the collection's factory should
-            be composed with an explicit comparer. Only the exact BCL collection types are protected; a derived collection class, Hashtable, or a type the
-            generic tier constructs through a constructor is built with the default comparer.
+            (a tuple, KeyValuePair, Version, BigInteger, a user-defined type) uses its own GetHashCode and is not protected, whatever that is built from:
+            HashCode.Combine is seeded per process, but keys that collide under every seed can be computed. For such a key, compose the collection's factory
+            with an explicit comparer, or give the member an instance that carries one. Only the exact BCL collection types are protected; a derived
+            collection class, Hashtable, or a type the generic tier constructs through a constructor is built with the default comparer.
             </summary>
         </member>
         <member name="P:MessagePack.MessagePackFormatterResolver.ThrowOnLegacyFormatter">
@@ -1402,15 +1425,17 @@
             Malformed data throws <see cref="T:MessagePack.MessagePackSerializationException"/>.
             </summary>
         </member>
-        <member name="M:MessagePack.MessagePackMessageProcessor.TryFindMessageEnd(System.Buffers.ReadOnlySequence{System.Byte}@,System.Int64@,System.Int64@)">
+        <member name="M:MessagePack.MessagePackMessageProcessor.TryFindMessageEnd(System.Buffers.ReadOnlySequence{System.Byte}@,System.Int64@,System.Int64@,System.Int64@)">
             <summary>
-            <see cref="M:MessagePack.MessagePackMessageProcessor.TryFindMessageEnd(System.Buffers.ReadOnlySequence{System.Byte}@,System.Int64@)"/> with a walk position the serializer keeps
-            between reads of the same message: <paramref name="position"/> is 0 when a message starts, and on every later
-            read of that message (the buffer has grown at its end, never moved) it is whatever the processor left there.
-            A processor that stores how far it has walked and resumes from there makes a message's boundary search cost
-            its size once, instead of once per read (the frame processors do; a frame of many small blocks received in
-            small reads would otherwise re-walk its headers quadratically). The default ignores the position and walks
-            from the start.
+            <see cref="M:MessagePack.MessagePackMessageProcessor.TryFindMessageEnd(System.Buffers.ReadOnlySequence{System.Byte}@,System.Int64@)"/> as a walk the serializer keeps between reads
+            of the same message, so that a message's boundary search costs its size once instead of once per read (a frame
+            of many small blocks received in small reads would otherwise walk its headers again on every read).
+            <paramref name="walked"/> is how many bytes from the start of the message the processor is done with, and
+            <paramref name="state"/> is the processor's own value; both are 0 when a message starts and on every later read
+            of that message are what the processor left there. <paramref name="buffer"/> is the message from
+            <paramref name="walked"/> on (empty while the message has not reached that far), so the processor never looks at,
+            nor walks past, what it has finished with. <paramref name="length"/> counts from the start of the message, as in
+            the other overload. The default keeps no walk: it leaves both at 0 and is handed the whole message every time.
             </summary>
         </member>
         <member name="T:MessagePack.DecodedMessage">
@@ -1915,6 +1940,42 @@
         </member>
         <member name="M:MessagePack.MessagePackReader.ReadDouble">
             <summary>Reads a float64. A float32 or an int format is converted.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableInt32">
+            <summary>Reads an int32 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableUInt32">
+            <summary>Reads a uint32 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableInt64">
+            <summary>Reads an int64 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableUInt64">
+            <summary>Reads a uint64 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableInt16">
+            <summary>Reads an int16 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableUInt16">
+            <summary>Reads a uint16 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableByte">
+            <summary>Reads a byte from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableSByte">
+            <summary>Reads an sbyte from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableBoolean">
+            <summary>Reads a boolean, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableChar">
+            <summary>Reads a char encoded as a uint16, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableSingle">
+            <summary>Reads a float32 (a float64 or an int format is converted), or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.MessagePackReader.ReadNullableDouble">
+            <summary>Reads a float64 (a float32 or an int format is converted), or null when the next value is nil.</summary>
         </member>
         <member name="M:MessagePack.MessagePackReader.ReadArrayHeader">
             <summary>Reads an array header and returns the element count. A count larger than the remaining data throws.</summary>
@@ -2616,6 +2677,42 @@
         <member name="M:MessagePack.ReadBufferExtensions.ReadDouble``1(``0@)">
             <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadDouble"/>
         </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableInt32``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableInt32"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableUInt32``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableUInt32"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableInt64``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableInt64"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableUInt64``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableUInt64"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableInt16``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableInt16"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableUInt16``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableUInt16"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableByte``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableByte"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableSByte``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableSByte"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableBoolean``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableBoolean"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableChar``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableChar"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableSingle``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableSingle"/>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.ReadNullableDouble``1(``0@)">
+            <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableDouble"/>
+        </member>
         <member name="M:MessagePack.ReadBufferExtensions.ReadArrayHeader``1(``0@)">
             <inheritdoc cref="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadArrayHeader"/>
         </member>
@@ -2696,6 +2793,42 @@
         </member>
         <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadDouble">
             <summary>Reads a float64. A float32 or an int format is converted.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableInt32">
+            <summary>Reads an int32 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableUInt32">
+            <summary>Reads a uint32 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableInt64">
+            <summary>Reads an int64 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableUInt64">
+            <summary>Reads a uint64 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableInt16">
+            <summary>Reads an int16 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableUInt16">
+            <summary>Reads a uint16 from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableByte">
+            <summary>Reads a byte from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableSByte">
+            <summary>Reads an sbyte from any msgpack int format, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableBoolean">
+            <summary>Reads a boolean, or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableChar">
+            <summary>Reads a char (a uint16 on the wire), or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableSingle">
+            <summary>Reads a float32 (a float64 or an int format is converted), or null when the next value is nil.</summary>
+        </member>
+        <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadNullableDouble">
+            <summary>Reads a float64 (a float32 or an int format is converted), or null when the next value is nil.</summary>
         </member>
         <member name="M:MessagePack.ReadBufferExtensions.&lt;G&gt;$991FE988278CD7EC83D8BD1FD5D1A5EC`1.ReadArrayHeader">
             <summary>
@@ -2779,6 +2912,14 @@
         </member>
         <member name="M:MessagePack.SourceGeneratorHelper.GetUnknownArrayCount(MessagePack.MessagePackUnknownMembers,System.Int32)">
             <summary>Array header count for a type with int-keyed unknown members, the declared width extended to cover the captured indices.</summary>
+        </member>
+        <member name="M:MessagePack.SourceGeneratorHelper.EnsureStack">
+            <summary>
+            Asks the runtime for stack, and throws the <see cref="T:MessagePack.MessagePackSerializationException"/> of
+            <see cref="M:MessagePack.SerializeState.Enter"/> and <see cref="M:MessagePack.DeserializeState.Enter"/> when the thread is running out of it.
+            Those ask every 16th level, which is enough for ordinary frames; a generated formatter whose frame is large
+            (a type of many or large members) calls this on every level, after Enter and before it descends.
+            </summary>
         </member>
         <member name="M:MessagePack.SourceGeneratorHelper.ThrowDuplicateMapKey">
             <summary>Throws the duplicate-map-key <see cref="T:MessagePack.MessagePackSerializationException"/> for a string-keyed member seen twice in one map.</summary>
@@ -2866,11 +3007,16 @@
             <summary>
             Opt-in by chain composition, before the default chain:
             <c>new MessagePackFormatterResolver([new StringInterningFormatterFactory(), MessagePackFormatterFactory.Default])</c>.
-            Pass the same set to several factories (or pre-seed / clear it under <c>lock</c>) to
-            choose the intern pool's sharing scope and lifetime yourself; sharing the factory
-            instance itself across resolvers shares the pool the same way. The netstandard2.0 build
-            (.NET Framework) has the parameterless constructor only: its <c>HashSet&lt;T&gt;</c> cannot
-            hand back the canonical instance, so the pool there is the factory's own.
+            The factory owns the intern pool: its instance is the pool's sharing scope (put the same factory into several
+            resolvers to share one pool) and its lifetime, and <see cref="M:MessagePack.StringInterningFormatterFactory.Clear"/> empties it. The pool holds strong references
+            and grows for every distinct string it ever sees, so use it where the value space is known to be small
+            (column names, enum-like tags) or clear it at the boundaries you choose.
+            </summary>
+        </member>
+        <member name="M:MessagePack.StringInterningFormatterFactory.Clear">
+            <summary>
+            Empties the pool. Safe to call at any time, including while other threads deserialize: strings already handed
+            out stay valid, and a string read afterwards gets a new instance, shared from then on.
             </summary>
         </member>
         <member name="T:MessagePack.TypeFormatterFactory">
@@ -2933,6 +3079,9 @@
         <member name="M:MessagePack.TypelessTypeLoader.Create(System.Func{System.String,System.Type})">
             <summary>
             A custom mapping. The delegate is the sole authority: return null to refuse.
+            A delegate that resolves the name with <see cref="M:System.Type.GetType(System.String)"/> accepts any type the payload names,
+            as <see cref="M:MessagePack.TypelessTypeLoader.LoadAnyType(System.Boolean)"/> does, so it is for trusted data only. To read a type that was renamed, translate
+            the old name and look it up with the <see cref="M:MessagePack.TypelessTypeLoader.LoadType(System.String)"/> of an <see cref="M:MessagePack.TypelessTypeLoader.AllowedTypes(System.Type[])"/> loader.
             </summary>
         </member>
         <member name="T:MessagePack.WriteBufferExtensions">
@@ -3170,22 +3319,6 @@
             The same contract applies to the sequence as a whole.
             </summary>
         </member>
-        <member name="T:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute">
-            <summary>
-            Specifies the priority of a member in overload resolution. When unspecified, the default priority is 0.
-            </summary>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute.#ctor(System.Int32)">
-            <summary>
-            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute"/> class.
-            </summary>
-            <param name="priority">The priority of the attributed member. Higher numbers are prioritized, lower numbers are deprioritized. 0 is the default if no attribute is present.</param>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute.Priority">
-            <summary>
-            The priority of the member.
-            </summary>
-        </member>
         <member name="T:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute">
             <summary>
             Indicates which arguments to a method involving an interpolated string handler should be passed to that handler.
@@ -3211,10 +3344,53 @@
             </summary>
             <remarks><see langword="null"/> may be used as the name of the receiver in an instance method.</remarks>
         </member>
-        <member name="T:System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute">
+        <member name="M:System.Runtime.CompilerServices.CollectionBuilderAttribute.#ctor(System.Type,System.String)">
             <summary>
-            Indicates the attributed type is to be used as an interpolated string handler.
+            Initialize the attribute to refer to the <paramref name="methodName"/> method on the <paramref name="builderType"/> type.
             </summary>
+            <param name="builderType">The type of the builder to use to construct the collection.</param>
+            <param name="methodName">The name of the method on the builder to use to construct the collection.</param>
+            <remarks>
+            <paramref name="methodName"/> must refer to a static method that accepts a single parameter of
+            type <see cref="T:System.ReadOnlySpan`1"/> and returns an instance of the collection being built containing
+            a copy of the data from that span.  In future releases of .NET, additional patterns may be supported.
+            </remarks>
+        </member>
+        <member name="P:System.Runtime.CompilerServices.CollectionBuilderAttribute.BuilderType">
+            <summary>
+            Gets the type of the builder to use to construct the collection.
+            </summary>
+        </member>
+        <member name="P:System.Runtime.CompilerServices.CollectionBuilderAttribute.MethodName">
+            <summary>
+            Gets the name of the method on the builder to use to construct the collection.
+            </summary>
+            <remarks>
+            This should match the metadata name of the target method.
+            For example, this might be ".ctor" if targeting the type's constructor.
+            </remarks>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.ModuleInitializerAttribute">
+             <summary>
+             Used to indicate to the compiler that a method should be called
+             in its containing module's initializer.
+             </summary>
+             <remarks>
+             When one or more valid methods
+             with this attribute are found in a compilation, the compiler will
+             emit a module initializer which calls each of the attributed methods.
+            
+             Certain requirements are imposed on any method targeted with this attribute:
+             - The method must be `static`.
+             - The method must be an ordinary member method, as opposed to a property accessor, constructor, local function, etc.
+             - The method must be parameterless.
+             - The method must return `void`.
+             - The method must not be generic or be contained in a generic type.
+             - The method's effective accessibility must be `internal` or `public`.
+            
+             The specification for module initializers in the .NET runtime can be found here:
+             https://github.com/dotnet/runtime/blob/main/docs/design/specs/Ecma-335-Augments.md#module-initializer
+             </remarks>
         </member>
         <member name="T:System.Runtime.CompilerServices.RequiresLocationAttribute">
             <summary>
@@ -3222,14 +3398,20 @@
             This attribute should not be used by developers in source code.
             </summary>
         </member>
-        <member name="T:System.Runtime.CompilerServices.RequiredMemberAttribute">
+        <member name="T:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute">
             <summary>
-            Specifies that a type has required members or that a member is required.
+            Specifies the priority of a member in overload resolution. When unspecified, the default priority is 0.
             </summary>
         </member>
-        <member name="T:System.Runtime.CompilerServices.ParamCollectionAttribute">
+        <member name="M:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute.#ctor(System.Int32)">
             <summary>
-            Indicates that a method will allow a variable number of arguments in its invocation.
+            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute"/> class.
+            </summary>
+            <param name="priority">The priority of the attributed member. Higher numbers are prioritized, lower numbers are deprioritized. 0 is the default if no attribute is present.</param>
+        </member>
+        <member name="P:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute.Priority">
+            <summary>
+            The priority of the member.
             </summary>
         </member>
         <member name="T:System.Runtime.CompilerServices.ExtensionMarkerAttribute">
@@ -3244,6 +3426,11 @@
         </member>
         <member name="P:System.Runtime.CompilerServices.ExtensionMarkerAttribute.Name">
             <summary>The name of the marker type this extension member is associated with.</summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute">
+            <summary>
+            Indicates the attributed type is to be used as an interpolated string handler.
+            </summary>
         </member>
         <member name="T:System.Runtime.CompilerServices.SkipLocalsInitAttribute">
             <summary>
@@ -3297,6 +3484,17 @@
             Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.CompilerLoweringPreserveAttribute"/> class.
             </summary>
         </member>
+        <member name="T:System.Runtime.CompilerServices.ParamCollectionAttribute">
+            <summary>
+            Indicates that a method will allow a variable number of arguments in its invocation.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.IsExternalInit">
+            <summary>
+            Reserved to be used by the compiler for tracking metadata.
+            This class should not be used by developers in source code.
+            </summary>
+        </member>
         <member name="T:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute">
             <summary>
             An attribute that allows parameters to receive the expression of other parameters.
@@ -3313,78 +3511,10 @@
             Gets the parameter name the expression is retrieved from.
             </summary>
         </member>
-        <member name="T:System.Runtime.CompilerServices.ModuleInitializerAttribute">
-             <summary>
-             Used to indicate to the compiler that a method should be called
-             in its containing module's initializer.
-             </summary>
-             <remarks>
-             When one or more valid methods
-             with this attribute are found in a compilation, the compiler will
-             emit a module initializer which calls each of the attributed methods.
-            
-             Certain requirements are imposed on any method targeted with this attribute:
-             - The method must be `static`.
-             - The method must be an ordinary member method, as opposed to a property accessor, constructor, local function, etc.
-             - The method must be parameterless.
-             - The method must return `void`.
-             - The method must not be generic or be contained in a generic type.
-             - The method's effective accessibility must be `internal` or `public`.
-            
-             The specification for module initializers in the .NET runtime can be found here:
-             https://github.com/dotnet/runtime/blob/main/docs/design/specs/Ecma-335-Augments.md#module-initializer
-             </remarks>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.IsExternalInit">
+        <member name="T:System.Runtime.CompilerServices.RequiredMemberAttribute">
             <summary>
-            Reserved to be used by the compiler for tracking metadata.
-            This class should not be used by developers in source code.
+            Specifies that a type has required members or that a member is required.
             </summary>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.CollectionBuilderAttribute.#ctor(System.Type,System.String)">
-            <summary>
-            Initialize the attribute to refer to the <paramref name="methodName"/> method on the <paramref name="builderType"/> type.
-            </summary>
-            <param name="builderType">The type of the builder to use to construct the collection.</param>
-            <param name="methodName">The name of the method on the builder to use to construct the collection.</param>
-            <remarks>
-            <paramref name="methodName"/> must refer to a static method that accepts a single parameter of
-            type <see cref="T:System.ReadOnlySpan`1"/> and returns an instance of the collection being built containing
-            a copy of the data from that span.  In future releases of .NET, additional patterns may be supported.
-            </remarks>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.CollectionBuilderAttribute.BuilderType">
-            <summary>
-            Gets the type of the builder to use to construct the collection.
-            </summary>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.CollectionBuilderAttribute.MethodName">
-            <summary>
-            Gets the name of the method on the builder to use to construct the collection.
-            </summary>
-            <remarks>
-            This should match the metadata name of the target method.
-            For example, this might be ".ctor" if targeting the type's constructor.
-            </remarks>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.DisableRuntimeMarshallingAttribute">
-             <summary>
-             Disables the built-in runtime managed/unmanaged marshalling subsystem for
-             P/Invokes, Delegate types, and unmanaged function pointer invocations.
-             </summary>
-             <remarks>
-             The built-in marshalling subsystem has some behaviors that cannot be changed due to
-             backward-compatibility requirements. This attribute allows disabling the built-in
-             subsystem and instead uses the following rules for P/Invokes, Delegates,
-             and unmanaged function pointer invocations:
-            
-             - All value types that do not contain reference type fields recursively (<c>unmanaged</c> in C#) are blittable
-             - Value types that recursively have any fields that have <c>[StructLayout(LayoutKind.Auto)]</c> are disallowed from interop.
-             - All reference types are disallowed from usage in interop scenarios.
-             - SetLastError support in P/Invokes is disabled.
-             - varargs support is disabled.
-             - LCIDConversionAttribute support is disabled.
-             </remarks>
         </member>
         <member name="T:System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute">
             <summary>
@@ -3429,35 +3559,24 @@
             Fully qualified or partially qualified type name to target.
             </summary>
         </member>
-        <member name="T:System.Runtime.CompilerServices.UnsafeAccessorKind">
-            <summary>
-            Specifies the kind of target to which an <see cref="T:System.Runtime.CompilerServices.UnsafeAccessorAttribute" /> is providing access.
-            </summary>
-        </member>
-        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor">
-            <summary>
-            Provide access to a constructor.
-            </summary>
-        </member>
-        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.Method">
-            <summary>
-            Provide access to a method.
-            </summary>
-        </member>
-        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.StaticMethod">
-            <summary>
-            Provide access to a static method.
-            </summary>
-        </member>
-        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.Field">
-            <summary>
-            Provide access to a field.
-            </summary>
-        </member>
-        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField">
-            <summary>
-            Provide access to a static field.
-            </summary>
+        <member name="T:System.Runtime.CompilerServices.DisableRuntimeMarshallingAttribute">
+             <summary>
+             Disables the built-in runtime managed/unmanaged marshalling subsystem for
+             P/Invokes, Delegate types, and unmanaged function pointer invocations.
+             </summary>
+             <remarks>
+             The built-in marshalling subsystem has some behaviors that cannot be changed due to
+             backward-compatibility requirements. This attribute allows disabling the built-in
+             subsystem and instead uses the following rules for P/Invokes, Delegates,
+             and unmanaged function pointer invocations:
+            
+             - All value types that do not contain reference type fields recursively (<c>unmanaged</c> in C#) are blittable
+             - Value types that recursively have any fields that have <c>[StructLayout(LayoutKind.Auto)]</c> are disallowed from interop.
+             - All reference types are disallowed from usage in interop scenarios.
+             - SetLastError support in P/Invokes is disabled.
+             - varargs support is disabled.
+             - LCIDConversionAttribute support is disabled.
+             </remarks>
         </member>
         <member name="T:System.Runtime.CompilerServices.UnsafeAccessorAttribute">
              <summary>
@@ -3523,6 +3642,36 @@
             The name must be unset/<code>null</code> for <see cref="F:System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor"/>.
             </remarks>
         </member>
+        <member name="T:System.Runtime.CompilerServices.UnsafeAccessorKind">
+            <summary>
+            Specifies the kind of target to which an <see cref="T:System.Runtime.CompilerServices.UnsafeAccessorAttribute" /> is providing access.
+            </summary>
+        </member>
+        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor">
+            <summary>
+            Provide access to a constructor.
+            </summary>
+        </member>
+        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.Method">
+            <summary>
+            Provide access to a method.
+            </summary>
+        </member>
+        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.StaticMethod">
+            <summary>
+            Provide access to a static method.
+            </summary>
+        </member>
+        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.Field">
+            <summary>
+            Provide access to a field.
+            </summary>
+        </member>
+        <member name="F:System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField">
+            <summary>
+            Provide access to a static field.
+            </summary>
+        </member>
         <member name="M:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute.#ctor">
             <summary>
             Initializes a new instance of the <see cref="T:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute"/> class.
@@ -3543,28 +3692,6 @@
             <summary>
             Returns the optional URL associated with this attribute instance.
             </summary>
-        </member>
-        <member name="T:System.Runtime.Versioning.ObsoletedOSPlatformAttribute">
-            <summary>
-            Marks APIs that were obsoleted in a given operating system version.
-            </summary>
-            <remarks>
-            Primarily used by OS bindings to indicate APIs that should not be used anymore.
-            </remarks>
-        </member>
-        <member name="T:System.Runtime.Versioning.TargetPlatformAttribute">
-            <summary>
-            Records the platform that the project targeted.
-            </summary>
-        </member>
-        <member name="T:System.Runtime.Versioning.UnsupportedOSPlatformAttribute">
-            <summary>
-            Marks APIs that were removed in a given operating system version.
-            </summary>
-            <remarks>
-            Primarily used by OS bindings to indicate APIs that are only available in
-            earlier versions.
-            </remarks>
         </member>
         <member name="T:System.Runtime.Versioning.SupportedOSPlatformGuardAttribute">
              <summary>
@@ -3602,18 +3729,55 @@
              A given platform should only be specified once.
              </remarks>
         </member>
-        <member name="T:System.Runtime.InteropServices.WasmImportLinkageAttribute">
+        <member name="T:System.Runtime.Versioning.ObsoletedOSPlatformAttribute">
             <summary>
-            Specifies that the P/Invoke marked with this attribute should be linked in as a WASM import.
+            Marks APIs that were obsoleted in a given operating system version.
             </summary>
             <remarks>
-            See https://webassembly.github.io/spec/core/syntax/modules.html#imports.
+            Primarily used by OS bindings to indicate APIs that should not be used anymore.
             </remarks>
         </member>
-        <member name="M:System.Runtime.InteropServices.WasmImportLinkageAttribute.#ctor">
+        <member name="T:System.Runtime.Versioning.TargetPlatformAttribute">
             <summary>
-            Instance constructor.
+            Records the platform that the project targeted.
             </summary>
+        </member>
+        <member name="T:System.Runtime.Versioning.UnsupportedOSPlatformAttribute">
+            <summary>
+            Marks APIs that were removed in a given operating system version.
+            </summary>
+            <remarks>
+            Primarily used by OS bindings to indicate APIs that are only available in
+            earlier versions.
+            </remarks>
+        </member>
+        <member name="T:System.Runtime.CompilerServices2.InlineArrayAttribute">
+            <summary>
+            Indicates that the instance's storage is sequentially replicated "length" times.
+            </summary>
+            <remarks>
+            <para>
+            This attribute can be used to annotate a <see langword="struct"/> type with a single field.
+            The runtime will replicate that field in the actual type layout as many times as is specified.
+            </para>
+            <para>
+            Here's an example of how an inline array type with 8 <see cref="T:System.Single"/> values can be declared:
+            <code lang="csharp">
+            [InlineArray(8)]
+            struct Float8InlineArray
+            {
+                private float _value;
+            }
+            </code>
+            </para>
+            </remarks>
+        </member>
+        <member name="M:System.Runtime.CompilerServices2.InlineArrayAttribute.#ctor(System.Int32)">
+            <summary>Creates a new <see cref="T:System.Runtime.CompilerServices2.InlineArrayAttribute"/> instance with the specified length.</summary>
+            <param name="length">The number of sequential fields to replicate in the inline array type.</param>
+        </member>
+        <member name="P:System.Runtime.CompilerServices2.InlineArrayAttribute.Length">
+            <summary>Gets the number of sequential fields to replicate in the inline array type.</summary>
         </member>
         <member name="T:System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute">
             <summary>
@@ -3698,86 +3862,17 @@
                * Data corruption.
              </remarks>
         </member>
-        <member name="T:System.Runtime.CompilerServices2.InlineArrayAttribute">
+        <member name="T:System.Runtime.InteropServices.WasmImportLinkageAttribute">
             <summary>
-            Indicates that the instance's storage is sequentially replicated "length" times.
+            Specifies that the P/Invoke marked with this attribute should be linked in as a WASM import.
             </summary>
             <remarks>
-            <para>
-            This attribute can be used to annotate a <see langword="struct"/> type with a single field.
-            The runtime will replicate that field in the actual type layout as many times as is specified.
-            </para>
-            <para>
-            Here's an example of how an inline array type with 8 <see cref="T:System.Single"/> values can be declared:
-            <code lang="csharp">
-            [InlineArray(8)]
-            struct Float8InlineArray
-            {
-                private float _value;
-            }
-            </code>
-            </para>
+            See https://webassembly.github.io/spec/core/syntax/modules.html#imports.
             </remarks>
         </member>
-        <member name="M:System.Runtime.CompilerServices2.InlineArrayAttribute.#ctor(System.Int32)">
-            <summary>Creates a new <see cref="T:System.Runtime.CompilerServices2.InlineArrayAttribute"/> instance with the specified length.</summary>
-            <param name="length">The number of sequential fields to replicate in the inline array type.</param>
-        </member>
-        <member name="P:System.Runtime.CompilerServices2.InlineArrayAttribute.Length">
-            <summary>Gets the number of sequential fields to replicate in the inline array type.</summary>
-        </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute">
+        <member name="M:System.Runtime.InteropServices.WasmImportLinkageAttribute.#ctor">
             <summary>
-            Specifies that this constructor sets all required members for the current type,
-            and callers do not need to set any required members themselves.
-            </summary>
-        </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute">
-            <summary>
-            Indicates that the specified method parameter expects a constant.
-            </summary>
-            <remarks>
-            This can be used to inform tooling that a constant should be used as an argument for the annotated parameter.
-            </remarks>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute.Min">
-            <summary>
-            Indicates the minimum bound of the expected constant, inclusive.
-            </summary>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute.Max">
-            <summary>
-            Indicates the maximum bound of the expected constant, inclusive.
-            </summary>
-        </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute">
-            <summary>
-            Specifies that the method or property will ensure that the listed field and property
-            members have not-null values when returning with the specified return value condition.
-            </summary>
-        </member>
-        <member name="M:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute.#ctor(System.Boolean,System.String)">
-            <summary>
-            Initializes the attribute with the specified return value condition and a field or property member.
-            </summary>
-            <param name="returnValue">The return value condition. If the method returns this value, the associated parameter will not be null.</param>
-            <param name="member">The field or property member that is promised to be not-null.</param>
-        </member>
-        <member name="M:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute.#ctor(System.Boolean,System.String[])">
-            <summary>
-            Initializes the attribute with the specified return value condition and list of field and property members.
-            </summary>
-            <param name="returnValue">The return value condition. If the method returns this value, the associated parameter will not be null.</param>
-            <param name="members">The list of field and property members that are promised to be not-null.</param>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute.ReturnValue">
-            <summary>
-            Gets the return value condition.
-            </summary>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute.Members">
-            <summary>
-            Gets field or property member names.
+            Instance constructor.
             </summary>
         </member>
         <member name="T:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute">
@@ -3837,28 +3932,6 @@
         </member>
         <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Xml">
             <summary>The syntax identifier for strings containing XML.</summary>
-        </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute">
-            <summary>
-            Specifies that the method or property will ensure that the listed field and property members have not-null values.
-            </summary>
-        </member>
-        <member name="M:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute.#ctor(System.String)">
-            <summary>
-            Initializes the attribute with a field or property member.
-            </summary>
-            <param name="member">The field or property member that is promised to be not-null.</param>
-        </member>
-        <member name="M:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute.#ctor(System.String[])">
-            <summary>
-            Initializes the attribute with the list of field and property members.
-            </summary>
-            <param name="members">The list of field and property members that are promised to be not-null.</param>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute.Members">
-            <summary>
-            Gets field or property member names.
-            </summary>
         </member>
         <member name="T:System.Diagnostics.CodeAnalysis.ExperimentalAttribute">
             <summary>
@@ -3920,6 +3993,170 @@
             </para>
             </remarks>
         </member>
+        <member name="T:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute">
+            <summary>
+            Indicates that the specified method parameter expects a constant.
+            </summary>
+            <remarks>
+            This can be used to inform tooling that a constant should be used as an argument for the annotated parameter.
+            </remarks>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute.Min">
+            <summary>
+            Indicates the minimum bound of the expected constant, inclusive.
+            </summary>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute.Max">
+            <summary>
+            Indicates the maximum bound of the expected constant, inclusive.
+            </summary>
+        </member>
+        <member name="T:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute">
+            <summary>
+            Specifies that the method or property will ensure that the listed field and property
+            members have not-null values when returning with the specified return value condition.
+            </summary>
+        </member>
+        <member name="M:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute.#ctor(System.Boolean,System.String)">
+            <summary>
+            Initializes the attribute with the specified return value condition and a field or property member.
+            </summary>
+            <param name="returnValue">The return value condition. If the method returns this value, the associated parameter will not be null.</param>
+            <param name="member">The field or property member that is promised to be not-null.</param>
+        </member>
+        <member name="M:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute.#ctor(System.Boolean,System.String[])">
+            <summary>
+            Initializes the attribute with the specified return value condition and list of field and property members.
+            </summary>
+            <param name="returnValue">The return value condition. If the method returns this value, the associated parameter will not be null.</param>
+            <param name="members">The list of field and property members that are promised to be not-null.</param>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute.ReturnValue">
+            <summary>
+            Gets the return value condition.
+            </summary>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute.Members">
+            <summary>
+            Gets field or property member names.
+            </summary>
+        </member>
+        <member name="T:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute">
+            <summary>
+            Specifies that the method or property will ensure that the listed field and property members have not-null values.
+            </summary>
+        </member>
+        <member name="M:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute.#ctor(System.String)">
+            <summary>
+            Initializes the attribute with a field or property member.
+            </summary>
+            <param name="member">The field or property member that is promised to be not-null.</param>
+        </member>
+        <member name="M:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute.#ctor(System.String[])">
+            <summary>
+            Initializes the attribute with the list of field and property members.
+            </summary>
+            <param name="members">The list of field and property members that are promised to be not-null.</param>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute.Members">
+            <summary>
+            Gets field or property member names.
+            </summary>
+        </member>
+        <member name="T:System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute">
+            <summary>
+            Specifies that this constructor sets all required members for the current type,
+            and callers do not need to set any required members themselves.
+            </summary>
+        </member>
+        <member name="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes">
+             <summary>
+             Specifies the types of members that are dynamically accessed.
+            
+             This enumeration has a <see cref="T:System.FlagsAttribute"/> attribute that allows a
+             bitwise combination of its member values.
+             </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.None">
+            <summary>
+            Specifies no members.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor">
+            <summary>
+            Specifies the default, parameterless public constructor.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors">
+            <summary>
+            Specifies all public constructors.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicConstructors">
+            <summary>
+            Specifies all non-public constructors.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods">
+            <summary>
+            Specifies all public methods.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicMethods">
+            <summary>
+            Specifies all non-public methods.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields">
+            <summary>
+            Specifies all public fields.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicFields">
+            <summary>
+            Specifies all non-public fields.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicNestedTypes">
+            <summary>
+            Specifies all public nested types.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicNestedTypes">
+            <summary>
+            Specifies all non-public nested types.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties">
+            <summary>
+            Specifies all public properties.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties">
+            <summary>
+            Specifies all non-public properties.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicEvents">
+            <summary>
+            Specifies all public events.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicEvents">
+            <summary>
+            Specifies all non-public events.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.Interfaces">
+            <summary>
+            Specifies all interfaces implemented by the type.
+            </summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All">
+            <summary>
+            Specifies all members.
+            </summary>
+        </member>
         <member name="T:System.Diagnostics.CodeAnalysis.FeatureSwitchDefinitionAttribute">
             <summary>
             Indicates that the specified public static boolean get-only property
@@ -3942,43 +4179,6 @@
         <member name="P:System.Diagnostics.CodeAnalysis.FeatureSwitchDefinitionAttribute.SwitchName">
             <summary>
             The name of the feature switch that provides the value for the specified property.
-            </summary>
-        </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute">
-             <summary>
-             Indicates that certain members on a specified <see cref="T:System.Type"/> are accessed dynamically,
-             for example through <see cref="N:System.Reflection"/>.
-             </summary>
-             <remarks>
-             This allows tools to understand which members are being accessed during the execution
-             of a program.
-            
-             This attribute is valid on members whose type is <see cref="T:System.Type"/> or <see cref="T:System.String"/>.
-            
-             When this attribute is applied to a location of type <see cref="T:System.String"/>, the assumption is
-             that the string represents a fully qualified type name.
-            
-             When this attribute is applied to a class, interface, or struct, the members specified
-             can be accessed dynamically on <see cref="T:System.Type"/> instances returned from calling
-             <see cref="M:System.Object.GetType"/> on instances of that class, interface, or struct.
-            
-             If the attribute is applied to a method it's treated as a special case and it implies
-             the attribute should be applied to the "this" parameter of the method. As such the attribute
-             should only be used on instance methods of types assignable to System.Type (or string, but no methods
-             will use it there).
-             </remarks>
-        </member>
-        <member name="M:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute.#ctor(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes)">
-            <summary>
-            Initializes a new instance of the <see cref="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute"/> class
-            with the specified member types.
-            </summary>
-            <param name="memberTypes">The types of members dynamically accessed.</param>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute.MemberTypes">
-            <summary>
-            Gets the <see cref="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes"/> which specifies the type
-            of members dynamically accessed.
             </summary>
         </member>
         <member name="T:System.Diagnostics.CodeAnalysis.FeatureGuardAttribute">
@@ -4004,37 +4204,6 @@
         <member name="P:System.Diagnostics.CodeAnalysis.FeatureGuardAttribute.FeatureType">
             <summary>
             The type that represents the feature guarded by the property.
-            </summary>
-        </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute">
-            <summary>
-            Indicates that the specified member requires assembly files to be on disk.
-            </summary>
-        </member>
-        <member name="M:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute.#ctor">
-            <summary>
-            Initializes a new instance of the <see cref="!:global::System.RequiresAssemblyFilesAttribute"/> class.
-            </summary>
-        </member>
-        <member name="M:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute.#ctor(System.String)">
-            <summary>
-            Initializes a new instance of the <see cref="!:global::System.RequiresAssemblyFilesAttribute"/> class.
-            </summary>
-            <param name="message">
-            A message that contains information about the need for assembly files to be on disk.
-            </param>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute.Message">
-            <summary>
-            Gets an optional message that contains information about the need for
-            assembly files to be on disk.
-            </summary>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute.Url">
-            <summary>
-            Gets or sets an optional URL that contains more information about the member,
-            why it requires assembly files to be on disk, and what options a consumer has
-            to deal with it.
             </summary>
         </member>
         <member name="T:System.Diagnostics.CodeAnalysis.DynamicDependencyAttribute">
@@ -4137,94 +4306,6 @@
             Gets or sets the condition in which the dependency is applicable, e.g. "DEBUG".
             </summary>
         </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes">
-             <summary>
-             Specifies the types of members that are dynamically accessed.
-            
-             This enumeration has a <see cref="T:System.FlagsAttribute"/> attribute that allows a
-             bitwise combination of its member values.
-             </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.None">
-            <summary>
-            Specifies no members.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor">
-            <summary>
-            Specifies the default, parameterless public constructor.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors">
-            <summary>
-            Specifies all public constructors.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicConstructors">
-            <summary>
-            Specifies all non-public constructors.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods">
-            <summary>
-            Specifies all public methods.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicMethods">
-            <summary>
-            Specifies all non-public methods.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields">
-            <summary>
-            Specifies all public fields.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicFields">
-            <summary>
-            Specifies all non-public fields.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicNestedTypes">
-            <summary>
-            Specifies all public nested types.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicNestedTypes">
-            <summary>
-            Specifies all non-public nested types.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties">
-            <summary>
-            Specifies all public properties.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties">
-            <summary>
-            Specifies all non-public properties.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicEvents">
-            <summary>
-            Specifies all public events.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicEvents">
-            <summary>
-            Specifies all non-public events.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.Interfaces">
-            <summary>
-            Specifies all interfaces implemented by the type.
-            </summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.All">
-            <summary>
-            Specifies all members.
-            </summary>
-        </member>
         <member name="T:System.Diagnostics.CodeAnalysis.RequiresUnreferencedCodeAttribute">
             <summary>
             Indicates that the specified method requires dynamic access to code that is not referenced
@@ -4253,6 +4334,74 @@
             <summary>
             Gets or sets an optional URL that contains more information about the method,
             why it requires unreferenced code, and what options a consumer has to deal with it.
+            </summary>
+        </member>
+        <member name="T:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute">
+            <summary>
+            Indicates that the specified member requires assembly files to be on disk.
+            </summary>
+        </member>
+        <member name="M:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute.#ctor">
+            <summary>
+            Initializes a new instance of the <see cref="!:global::System.RequiresAssemblyFilesAttribute"/> class.
+            </summary>
+        </member>
+        <member name="M:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute.#ctor(System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="!:global::System.RequiresAssemblyFilesAttribute"/> class.
+            </summary>
+            <param name="message">
+            A message that contains information about the need for assembly files to be on disk.
+            </param>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute.Message">
+            <summary>
+            Gets an optional message that contains information about the need for
+            assembly files to be on disk.
+            </summary>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.RequiresAssemblyFilesAttribute.Url">
+            <summary>
+            Gets or sets an optional URL that contains more information about the member,
+            why it requires assembly files to be on disk, and what options a consumer has
+            to deal with it.
+            </summary>
+        </member>
+        <member name="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute">
+             <summary>
+             Indicates that certain members on a specified <see cref="T:System.Type"/> are accessed dynamically,
+             for example through <see cref="N:System.Reflection"/>.
+             </summary>
+             <remarks>
+             This allows tools to understand which members are being accessed during the execution
+             of a program.
+            
+             This attribute is valid on members whose type is <see cref="T:System.Type"/> or <see cref="T:System.String"/>.
+            
+             When this attribute is applied to a location of type <see cref="T:System.String"/>, the assumption is
+             that the string represents a fully qualified type name.
+            
+             When this attribute is applied to a class, interface, or struct, the members specified
+             can be accessed dynamically on <see cref="T:System.Type"/> instances returned from calling
+             <see cref="M:System.Object.GetType"/> on instances of that class, interface, or struct.
+            
+             If the attribute is applied to a method it's treated as a special case and it implies
+             the attribute should be applied to the "this" parameter of the method. As such the attribute
+             should only be used on instance methods of types assignable to System.Type (or string, but no methods
+             will use it there).
+             </remarks>
+        </member>
+        <member name="M:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute.#ctor(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes)">
+            <summary>
+            Initializes a new instance of the <see cref="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute"/> class
+            with the specified member types.
+            </summary>
+            <param name="memberTypes">The types of members dynamically accessed.</param>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembersAttribute.MemberTypes">
+            <summary>
+            Gets the <see cref="T:System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes"/> which specifies the type
+            of members dynamically accessed.
             </summary>
         </member>
         <member name="T:System.Diagnostics.StackTraceHiddenAttribute">

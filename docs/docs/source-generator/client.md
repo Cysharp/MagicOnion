@@ -23,7 +23,7 @@ using MagicOnion.Client;
 partial class MagicOnionGeneratedClientInitializer {}
 ```
 
-At startup, MagicOnion registers formatter factories for the generated client's argument and return types. These factories are available through MessagePack's `Default` and `DefaultAot` options. When using a custom generic object as a serialization root in Native AOT or IL2CPP, declare the required closed types with `MessagePackSerializable`. For details, see the [MessagePack v4 migration guide](https://github.com/MessagePack-CSharp/MessagePack-CSharp/tree/v4.0.0-rc.1#migrating-from-v3).
+At startup, MagicOnion registers formatter factories for the generated client's argument and return types. These factories are available through MessagePack's `Default` and `DefaultAot` options. When using a custom generic object as a serialization root in Native AOT or IL2CPP, declare the required closed types with `MessagePackSerializable`. For details, see the [MessagePack v4 migration guide](https://github.com/Cysharp/MessagePack-CSharp/blob/v4.0.0/doc/migrating_v3-v4.md).
 
 ## Source generation options
 You can specify options in the named constructor of the attribute.

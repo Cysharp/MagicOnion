@@ -7,13 +7,24 @@
         <member name="T:SerializerFoundation.PooledSegment">
             <summary>One rented array of a pooled-list write buffer and its finished length (meaningful for every segment but the live last one).</summary>
         </member>
-        <member name="M:SerializerFoundation.PooledSegments.Return(SerializerFoundation.PooledSegment[],System.Int32)">
-            <summary>Returns every rented array in <paramref name="segments"/> and the table itself to their pools.</summary>
+        <member name="M:SerializerFoundation.PooledSegments.Rent(System.Int32@)">
+            <summary>Rents a table and reports the generation its holders must present from now on.</summary>
+        </member>
+        <member name="M:SerializerFoundation.PooledSegments.IsCurrent(SerializerFoundation.PooledSegment[],System.Int32)">
+            <summary>False once <paramref name="segments"/> has been returned to the pool since <paramref name="generation"/> was handed out.</summary>
+        </member>
+        <member name="M:SerializerFoundation.PooledSegments.Return(SerializerFoundation.PooledSegment[],System.Int32,System.Int32)">
+            <summary>
+            Returns every rented array in <paramref name="segments"/> and the table itself to their pools.
+            Does nothing when the table was already returned by another holder of the same generation.
+            </summary>
         </member>
         <member name="T:SerializerFoundation.BufferSegments">
             <summary>
             A borrowed, forward-only view of a written message, exposed as zero-copy segments.
             Valid only while the source buffer is alive and unmodified.
+            Once the source buffer has been disposed, <see cref="M:SerializerFoundation.BufferSegments.TryGetNext(System.ReadOnlySpan{System.Byte}@)"/> throws <see cref="T:System.ObjectDisposedException"/>
+            for a segment that lived in pooled storage instead of reading storage that has gone back to the pool.
             Every segment is non-empty, and <see cref="P:SerializerFoundation.BufferSegments.SegmentCount"/> tells how many there are up front.
             Instead of foreach, you can loop with `while (segments.TryGetNext(out var segment))`.
             </summary>
@@ -39,6 +50,8 @@
             Buffer structs need no marker: implementing <see cref="T:SerializerFoundation.IWriteBuffer"/> or <see cref="T:SerializerFoundation.IReadBuffer"/> already opts them in.
             Apply it to a struct that is not a buffer itself but holds one by value, such as a serializer's reader or writer,
             where a copy duplicates the inner buffer just as copying the buffer would.
+            The marker is required there: SF002 reports a buffer, or a struct marked with this attribute, that is held by value
+            in a field of an unmarked struct, so a struct that wraps a marked reader or writer is marked as well.
             </summary>
         </member>
         <member name="T:SerializerFoundation.CodeAnalysis.RequireOverrideAttribute">
@@ -112,6 +125,9 @@
             such calls instead of holding on to it.
             <see cref="M:SerializerFoundation.IWriteBuffer.Advance(System.Int32)"/> commits the leading bytes and does not invalidate the rest of the span, which stays writable
             until one of the calls above.
+            Bytes that have been handed to an underlying destination cannot be taken back: an implementation may push them
+            through whenever a window is used up, and <see cref="M:System.IDisposable.Dispose"/> may commit what is still staged.
+            When a sequence of writes fails part-way, treat the destination as holding a truncated message.
             </summary>
         </member>
         <member name="P:SerializerFoundation.IWriteBuffer.BytesWritten">
@@ -259,6 +275,9 @@
             <summary>
             An <see cref="T:SerializerFoundation.IWriteBuffer"/> that writes into an <see cref="T:System.Buffers.IBufferWriter`1"/> such as PipeWriter or ArrayBufferWriter.
             Writes are staged in the writer's current span and committed to the writer on <see cref="M:SerializerFoundation.BufferWriterWriteBuffer.Flush"/> or Dispose.
+            They are also committed whenever the current span is used up, and Dispose commits on a failure path as well,
+            so a serialization that throws leaves part of the message in the writer. Nothing can take those bytes back:
+            discard or reset the writer rather than writing the next message after them.
             </summary>
         </member>
         <member name="M:SerializerFoundation.BufferWriterWriteBuffer.#ctor(System.Buffers.IBufferWriter{System.Byte})">
@@ -298,222 +317,80 @@
             A special attribute recognized by Roslyn, that marks a type as "embedded", meaning it won't ever be visible from other assemblies.
             </summary>
         </member>
-        <member name="T:System.Runtime.CompilerServices.ParamCollectionAttribute">
+        <member name="T:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute">
             <summary>
-            Indicates that a method will allow a variable number of arguments in its invocation.
+            Specifies the syntax used in a string.
             </summary>
         </member>
-        <member name="T:System.Runtime.CompilerServices.SkipLocalsInitAttribute">
+        <member name="M:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.#ctor(System.String)">
             <summary>
-            Used to indicate to the compiler that the <c>.locals init</c> flag should not be set in method headers.
+            Initializes the <see cref="T:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute"/> with the identifier of the syntax used.
             </summary>
+            <param name="syntax">The syntax identifier.</param>
         </member>
-        <member name="T:System.Runtime.CompilerServices.RequiredMemberAttribute">
+        <member name="M:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.#ctor(System.String,System.Object[])">
+            <summary>Initializes the <see cref="T:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute"/> with the identifier of the syntax used.</summary>
+            <param name="syntax">The syntax identifier.</param>
+            <param name="arguments">Optional arguments associated with the specific syntax employed.</param>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Syntax">
+            <summary>Gets the identifier of the syntax used.</summary>
+        </member>
+        <member name="P:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Arguments">
+            <summary>Optional arguments associated with the specific syntax employed.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.CompositeFormat">
+            <summary>The syntax identifier for strings containing composite formats for string formatting.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.DateOnlyFormat">
+            <summary>The syntax identifier for strings containing date format specifiers.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.DateTimeFormat">
+            <summary>The syntax identifier for strings containing date and time format specifiers.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.EnumFormat">
+            <summary>The syntax identifier for strings containing <see cref="T:System.Enum"/> format specifiers.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.GuidFormat">
+            <summary>The syntax identifier for strings containing <see cref="T:System.Guid"/> format specifiers.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Json">
+            <summary>The syntax identifier for strings containing JavaScript Object Notation (JSON).</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.NumericFormat">
+            <summary>The syntax identifier for strings containing numeric format specifiers.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Regex">
+            <summary>The syntax identifier for strings containing regular expressions.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.TimeOnlyFormat">
+            <summary>The syntax identifier for strings containing time format specifiers.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.TimeSpanFormat">
+            <summary>The syntax identifier for strings containing <see cref="T:System.TimeSpan"/> format specifiers.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Uri">
+            <summary>The syntax identifier for strings containing URIs.</summary>
+        </member>
+        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Xml">
+            <summary>The syntax identifier for strings containing XML.</summary>
+        </member>
+        <member name="T:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute">
             <summary>
-            Specifies that a type has required members or that a member is required.
-            </summary>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute">
-            <summary>
-            An attribute that allows parameters to receive the expression of other parameters.
-            </summary>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute.#ctor(System.String)">
-            <summary>
-            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute"/> class.
-            </summary>
-            <param name="parameterName">The condition parameter value.</param>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute.ParameterName">
-            <summary>
-            Gets the parameter name the expression is retrieved from.
-            </summary>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute">
-            <summary>
-            Indicates that compiler support for a particular feature is required for the location where this attribute is applied.
-            </summary>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.#ctor(System.String)">
-            <summary>
-            Creates a new instance of the <see cref="T:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute"/> type.
-            </summary>
-            <param name="featureName">The name of the feature to indicate.</param>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.FeatureName">
-            <summary>
-            The name of the compiler feature.
-            </summary>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.IsOptional">
-            <summary>
-            If true, the compiler can choose to allow access to the location where this attribute is applied if it does not understand <see cref="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.FeatureName"/>.
-            </summary>
-        </member>
-        <member name="F:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.RefStructs">
-            <summary>
-            The <see cref="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.FeatureName"/> used for the ref structs C# feature.
-            </summary>
-        </member>
-        <member name="F:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.RequiredMembers">
-            <summary>
-            The <see cref="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.FeatureName"/> used for the required members C# feature.
-            </summary>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.ExtensionMarkerAttribute">
-            <summary>
-            This attribute is used to mark extension members and associate them with a specific marker type (which provides detailed information about an extension block and its receiver parameter).
-            This attribute should not be used by developers in source code.
-            </summary>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.ExtensionMarkerAttribute.#ctor(System.String)">
-            <summary>Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.ExtensionMarkerAttribute"/> class.</summary>
-            <param name="name">The name of the marker type this extension member is associated with.</param>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.ExtensionMarkerAttribute.Name">
-            <summary>The name of the marker type this extension member is associated with.</summary>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.RequiresLocationAttribute">
-            <summary>
-            Reserved for use by a compiler for tracking metadata.
-            This attribute should not be used by developers in source code.
-            </summary>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.IsExternalInit">
-            <summary>
-            Reserved to be used by the compiler for tracking metadata.
-            This class should not be used by developers in source code.
-            </summary>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.ModuleInitializerAttribute">
-             <summary>
-             Used to indicate to the compiler that a method should be called
-             in its containing module's initializer.
-             </summary>
-             <remarks>
-             When one or more valid methods
-             with this attribute are found in a compilation, the compiler will
-             emit a module initializer which calls each of the attributed methods.
-            
-             Certain requirements are imposed on any method targeted with this attribute:
-             - The method must be `static`.
-             - The method must be an ordinary member method, as opposed to a property accessor, constructor, local function, etc.
-             - The method must be parameterless.
-             - The method must return `void`.
-             - The method must not be generic or be contained in a generic type.
-             - The method's effective accessibility must be `internal` or `public`.
-            
-             The specification for module initializers in the .NET runtime can be found here:
-             https://github.com/dotnet/runtime/blob/main/docs/design/specs/Ecma-335-Augments.md#module-initializer
-             </remarks>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute">
-            <summary>
-            Indicates the attributed type is to be used as an interpolated string handler.
-            </summary>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute">
-            <summary>
-            Indicates which arguments to a method involving an interpolated string handler should be passed to that handler.
-            </summary>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute.#ctor(System.String)">
-            <summary>
-            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute"/> class.
-            </summary>
-            <param name="argument">The name of the argument that should be passed to the handler.</param>
-            <remarks><see langword="null"/> may be used as the name of the receiver in an instance method.</remarks>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute.#ctor(System.String[])">
-            <summary>
-            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute"/> class.
-            </summary>
-            <param name="arguments">The names of the arguments that should be passed to the handler.</param>
-            <remarks><see langword="null"/> may be used as the name of the receiver in an instance method.</remarks>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute.Arguments">
-            <summary>
-            Gets the names of the arguments that should be passed to the handler.
-            </summary>
-            <remarks><see langword="null"/> may be used as the name of the receiver in an instance method.</remarks>
-        </member>
-        <member name="T:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute">
-            <summary>
-            Specifies the priority of a member in overload resolution. When unspecified, the default priority is 0.
-            </summary>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute.#ctor(System.Int32)">
-            <summary>
-            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute"/> class.
-            </summary>
-            <param name="priority">The priority of the attributed member. Higher numbers are prioritized, lower numbers are deprioritized. 0 is the default if no attribute is present.</param>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute.Priority">
-            <summary>
-            The priority of the member.
-            </summary>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.CollectionBuilderAttribute.#ctor(System.Type,System.String)">
-            <summary>
-            Initialize the attribute to refer to the <paramref name="methodName"/> method on the <paramref name="builderType"/> type.
-            </summary>
-            <param name="builderType">The type of the builder to use to construct the collection.</param>
-            <param name="methodName">The name of the method on the builder to use to construct the collection.</param>
-            <remarks>
-            <paramref name="methodName"/> must refer to a static method that accepts a single parameter of
-            type <see cref="T:System.ReadOnlySpan`1"/> and returns an instance of the collection being built containing
-            a copy of the data from that span.  In future releases of .NET, additional patterns may be supported.
-            </remarks>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.CollectionBuilderAttribute.BuilderType">
-            <summary>
-            Gets the type of the builder to use to construct the collection.
-            </summary>
-        </member>
-        <member name="P:System.Runtime.CompilerServices.CollectionBuilderAttribute.MethodName">
-            <summary>
-            Gets the name of the method on the builder to use to construct the collection.
+            Indicates that the specified method parameter expects a constant.
             </summary>
             <remarks>
-            This should match the metadata name of the target method.
-            For example, this might be ".ctor" if targeting the type's constructor.
+            This can be used to inform tooling that a constant should be used as an argument for the annotated parameter.
             </remarks>
         </member>
-        <member name="T:System.Runtime.CompilerServices.CompilerLoweringPreserveAttribute">
+        <member name="P:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute.Min">
             <summary>
-            When applied to an attribute class, instructs the compiler to flow applications of that attribute,
-            from source code down to compiler-generated symbols. This can help IL-based analysis tools.
-            </summary>
-            <remarks>
-            One example where this attribute applies is in C# primary constructor parameters. If an attribute
-            marked with <see cref="T:System.Runtime.CompilerServices.CompilerLoweringPreserveAttribute"/> gets applied to a primary constructor
-            parameter, the attribute will also be applied to any compiler-generated fields storing that parameter.
-            </remarks>
-        </member>
-        <member name="M:System.Runtime.CompilerServices.CompilerLoweringPreserveAttribute.#ctor">
-            <summary>
-            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.CompilerLoweringPreserveAttribute"/> class.
+            Indicates the minimum bound of the expected constant, inclusive.
             </summary>
         </member>
-        <member name="M:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute.#ctor">
+        <member name="P:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute.Max">
             <summary>
-            Initializes a new instance of the <see cref="T:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute"/> class.
-            </summary>
-        </member>
-        <member name="M:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute.#ctor(System.String)">
-            <summary>
-            Initializes a new instance of the <see cref="T:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute"/> class with the specified message.
-            </summary>
-            <param name="message">An optional message associated with this attribute instance.</param>
-        </member>
-        <member name="P:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute.Message">
-            <summary>
-            Returns the optional message associated with this attribute instance.
-            </summary>
-        </member>
-        <member name="P:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute.Url">
-            <summary>
-            Returns the optional URL associated with this attribute instance.
+            Indicates the maximum bound of the expected constant, inclusive.
             </summary>
         </member>
         <member name="T:System.Diagnostics.CodeAnalysis.ExperimentalAttribute">
@@ -576,64 +453,6 @@
             </para>
             </remarks>
         </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute">
-            <summary>
-            Specifies the syntax used in a string.
-            </summary>
-        </member>
-        <member name="M:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.#ctor(System.String)">
-            <summary>
-            Initializes the <see cref="T:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute"/> with the identifier of the syntax used.
-            </summary>
-            <param name="syntax">The syntax identifier.</param>
-        </member>
-        <member name="M:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.#ctor(System.String,System.Object[])">
-            <summary>Initializes the <see cref="T:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute"/> with the identifier of the syntax used.</summary>
-            <param name="syntax">The syntax identifier.</param>
-            <param name="arguments">Optional arguments associated with the specific syntax employed.</param>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Syntax">
-            <summary>Gets the identifier of the syntax used.</summary>
-        </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Arguments">
-            <summary>Optional arguments associated with the specific syntax employed.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.CompositeFormat">
-            <summary>The syntax identifier for strings containing composite formats for string formatting.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.DateOnlyFormat">
-            <summary>The syntax identifier for strings containing date format specifiers.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.DateTimeFormat">
-            <summary>The syntax identifier for strings containing date and time format specifiers.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.EnumFormat">
-            <summary>The syntax identifier for strings containing <see cref="T:System.Enum"/> format specifiers.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.GuidFormat">
-            <summary>The syntax identifier for strings containing <see cref="T:System.Guid"/> format specifiers.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Json">
-            <summary>The syntax identifier for strings containing JavaScript Object Notation (JSON).</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.NumericFormat">
-            <summary>The syntax identifier for strings containing numeric format specifiers.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Regex">
-            <summary>The syntax identifier for strings containing regular expressions.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.TimeOnlyFormat">
-            <summary>The syntax identifier for strings containing time format specifiers.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.TimeSpanFormat">
-            <summary>The syntax identifier for strings containing <see cref="T:System.TimeSpan"/> format specifiers.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Uri">
-            <summary>The syntax identifier for strings containing URIs.</summary>
-        </member>
-        <member name="F:System.Diagnostics.CodeAnalysis.StringSyntaxAttribute.Xml">
-            <summary>The syntax identifier for strings containing XML.</summary>
-        </member>
         <member name="T:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute">
             <summary>
             Specifies that the method or property will ensure that the listed field and property members have not-null values.
@@ -654,12 +473,6 @@
         <member name="P:System.Diagnostics.CodeAnalysis.MemberNotNullAttribute.Members">
             <summary>
             Gets field or property member names.
-            </summary>
-        </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute">
-            <summary>
-            Specifies that this constructor sets all required members for the current type,
-            and callers do not need to set any required members themselves.
             </summary>
         </member>
         <member name="T:System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute">
@@ -692,22 +505,228 @@
             Gets field or property member names.
             </summary>
         </member>
-        <member name="T:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute">
+        <member name="T:System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute">
             <summary>
-            Indicates that the specified method parameter expects a constant.
+            Specifies that this constructor sets all required members for the current type,
+            and callers do not need to set any required members themselves.
             </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.RequiredMemberAttribute">
+            <summary>
+            Specifies that a type has required members or that a member is required.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.ExtensionMarkerAttribute">
+            <summary>
+            This attribute is used to mark extension members and associate them with a specific marker type (which provides detailed information about an extension block and its receiver parameter).
+            This attribute should not be used by developers in source code.
+            </summary>
+        </member>
+        <member name="M:System.Runtime.CompilerServices.ExtensionMarkerAttribute.#ctor(System.String)">
+            <summary>Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.ExtensionMarkerAttribute"/> class.</summary>
+            <param name="name">The name of the marker type this extension member is associated with.</param>
+        </member>
+        <member name="P:System.Runtime.CompilerServices.ExtensionMarkerAttribute.Name">
+            <summary>The name of the marker type this extension member is associated with.</summary>
+        </member>
+        <member name="M:System.Runtime.CompilerServices.CollectionBuilderAttribute.#ctor(System.Type,System.String)">
+            <summary>
+            Initialize the attribute to refer to the <paramref name="methodName"/> method on the <paramref name="builderType"/> type.
+            </summary>
+            <param name="builderType">The type of the builder to use to construct the collection.</param>
+            <param name="methodName">The name of the method on the builder to use to construct the collection.</param>
             <remarks>
-            This can be used to inform tooling that a constant should be used as an argument for the annotated parameter.
+            <paramref name="methodName"/> must refer to a static method that accepts a single parameter of
+            type <see cref="T:System.ReadOnlySpan`1"/> and returns an instance of the collection being built containing
+            a copy of the data from that span.  In future releases of .NET, additional patterns may be supported.
             </remarks>
         </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute.Min">
+        <member name="P:System.Runtime.CompilerServices.CollectionBuilderAttribute.BuilderType">
             <summary>
-            Indicates the minimum bound of the expected constant, inclusive.
+            Gets the type of the builder to use to construct the collection.
             </summary>
         </member>
-        <member name="P:System.Diagnostics.CodeAnalysis.ConstantExpectedAttribute.Max">
+        <member name="P:System.Runtime.CompilerServices.CollectionBuilderAttribute.MethodName">
             <summary>
-            Indicates the maximum bound of the expected constant, inclusive.
+            Gets the name of the method on the builder to use to construct the collection.
+            </summary>
+            <remarks>
+            This should match the metadata name of the target method.
+            For example, this might be ".ctor" if targeting the type's constructor.
+            </remarks>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.ModuleInitializerAttribute">
+             <summary>
+             Used to indicate to the compiler that a method should be called
+             in its containing module's initializer.
+             </summary>
+             <remarks>
+             When one or more valid methods
+             with this attribute are found in a compilation, the compiler will
+             emit a module initializer which calls each of the attributed methods.
+            
+             Certain requirements are imposed on any method targeted with this attribute:
+             - The method must be `static`.
+             - The method must be an ordinary member method, as opposed to a property accessor, constructor, local function, etc.
+             - The method must be parameterless.
+             - The method must return `void`.
+             - The method must not be generic or be contained in a generic type.
+             - The method's effective accessibility must be `internal` or `public`.
+            
+             The specification for module initializers in the .NET runtime can be found here:
+             https://github.com/dotnet/runtime/blob/main/docs/design/specs/Ecma-335-Augments.md#module-initializer
+             </remarks>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute">
+            <summary>
+            Specifies the priority of a member in overload resolution. When unspecified, the default priority is 0.
+            </summary>
+        </member>
+        <member name="M:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute.#ctor(System.Int32)">
+            <summary>
+            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute"/> class.
+            </summary>
+            <param name="priority">The priority of the attributed member. Higher numbers are prioritized, lower numbers are deprioritized. 0 is the default if no attribute is present.</param>
+        </member>
+        <member name="P:System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute.Priority">
+            <summary>
+            The priority of the member.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.RequiresLocationAttribute">
+            <summary>
+            Reserved for use by a compiler for tracking metadata.
+            This attribute should not be used by developers in source code.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.InterpolatedStringHandlerAttribute">
+            <summary>
+            Indicates the attributed type is to be used as an interpolated string handler.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute">
+            <summary>
+            An attribute that allows parameters to receive the expression of other parameters.
+            </summary>
+        </member>
+        <member name="M:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute.#ctor(System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute"/> class.
+            </summary>
+            <param name="parameterName">The condition parameter value.</param>
+        </member>
+        <member name="P:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute.ParameterName">
+            <summary>
+            Gets the parameter name the expression is retrieved from.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.SkipLocalsInitAttribute">
+            <summary>
+            Used to indicate to the compiler that the <c>.locals init</c> flag should not be set in method headers.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute">
+            <summary>
+            Indicates which arguments to a method involving an interpolated string handler should be passed to that handler.
+            </summary>
+        </member>
+        <member name="M:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute.#ctor(System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute"/> class.
+            </summary>
+            <param name="argument">The name of the argument that should be passed to the handler.</param>
+            <remarks><see langword="null"/> may be used as the name of the receiver in an instance method.</remarks>
+        </member>
+        <member name="M:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute.#ctor(System.String[])">
+            <summary>
+            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute"/> class.
+            </summary>
+            <param name="arguments">The names of the arguments that should be passed to the handler.</param>
+            <remarks><see langword="null"/> may be used as the name of the receiver in an instance method.</remarks>
+        </member>
+        <member name="P:System.Runtime.CompilerServices.InterpolatedStringHandlerArgumentAttribute.Arguments">
+            <summary>
+            Gets the names of the arguments that should be passed to the handler.
+            </summary>
+            <remarks><see langword="null"/> may be used as the name of the receiver in an instance method.</remarks>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute">
+            <summary>
+            Indicates that compiler support for a particular feature is required for the location where this attribute is applied.
+            </summary>
+        </member>
+        <member name="M:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.#ctor(System.String)">
+            <summary>
+            Creates a new instance of the <see cref="T:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute"/> type.
+            </summary>
+            <param name="featureName">The name of the feature to indicate.</param>
+        </member>
+        <member name="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.FeatureName">
+            <summary>
+            The name of the compiler feature.
+            </summary>
+        </member>
+        <member name="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.IsOptional">
+            <summary>
+            If true, the compiler can choose to allow access to the location where this attribute is applied if it does not understand <see cref="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.FeatureName"/>.
+            </summary>
+        </member>
+        <member name="F:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.RefStructs">
+            <summary>
+            The <see cref="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.FeatureName"/> used for the ref structs C# feature.
+            </summary>
+        </member>
+        <member name="F:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.RequiredMembers">
+            <summary>
+            The <see cref="P:System.Runtime.CompilerServices.CompilerFeatureRequiredAttribute.FeatureName"/> used for the required members C# feature.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.ParamCollectionAttribute">
+            <summary>
+            Indicates that a method will allow a variable number of arguments in its invocation.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.CompilerLoweringPreserveAttribute">
+            <summary>
+            When applied to an attribute class, instructs the compiler to flow applications of that attribute,
+            from source code down to compiler-generated symbols. This can help IL-based analysis tools.
+            </summary>
+            <remarks>
+            One example where this attribute applies is in C# primary constructor parameters. If an attribute
+            marked with <see cref="T:System.Runtime.CompilerServices.CompilerLoweringPreserveAttribute"/> gets applied to a primary constructor
+            parameter, the attribute will also be applied to any compiler-generated fields storing that parameter.
+            </remarks>
+        </member>
+        <member name="M:System.Runtime.CompilerServices.CompilerLoweringPreserveAttribute.#ctor">
+            <summary>
+            Initializes a new instance of the <see cref="T:System.Runtime.CompilerServices.CompilerLoweringPreserveAttribute"/> class.
+            </summary>
+        </member>
+        <member name="T:System.Runtime.CompilerServices.IsExternalInit">
+            <summary>
+            Reserved to be used by the compiler for tracking metadata.
+            This class should not be used by developers in source code.
+            </summary>
+        </member>
+        <member name="M:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute.#ctor">
+            <summary>
+            Initializes a new instance of the <see cref="T:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute"/> class.
+            </summary>
+        </member>
+        <member name="M:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute.#ctor(System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="T:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute"/> class with the specified message.
+            </summary>
+            <param name="message">An optional message associated with this attribute instance.</param>
+        </member>
+        <member name="P:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute.Message">
+            <summary>
+            Returns the optional message associated with this attribute instance.
+            </summary>
+        </member>
+        <member name="P:System.Runtime.Versioning.RequiresPreviewFeaturesAttribute.Url">
+            <summary>
+            Returns the optional URL associated with this attribute instance.
             </summary>
         </member>
     </members>

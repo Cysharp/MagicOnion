@@ -58,7 +58,7 @@ For Unity, we also provide extensions that wrap GrpcChannel and provide more use
 ## Using Unity-specific types such as UnityEngine.Vector3
 If you want to use Unity-specific types such as `UnityEngine.Vector2` and `UnityEngine.Vector3`, you need to install additional packages.
 
-Install the MessagePack v4 Unity package in the Unity project and the `MessagePack.UnityShims` NuGet package on the server. Configure both sides with MessagePack options that include the Unity formatter factory through `WithUnity()`. [MessagePack v4 Unity setup](https://github.com/MessagePack-CSharp/MessagePack-CSharp/tree/v4.0.0-rc.1#unity)
+Install the MessagePack v4 Unity package in the Unity project and the `MessagePack.UnityShims` NuGet package on the server. Configure both sides with MessagePack options that include the Unity formatter factory through `WithUnity()`. [MessagePack v4 Unity setup](https://github.com/Cysharp/MessagePack-CSharp/tree/v4.0.0#unity-support)
 
 ## Works with IL2CPP
 

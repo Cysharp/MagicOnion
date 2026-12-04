@@ -22,7 +22,7 @@ using MagicOnion.Client;
 partial class MagicOnionGeneratedClientInitializer {}
 ```
 
-MagicOnion은 애플리케이션이 시작될 때, 생성된 클라이언트의 인수 타입과 반환 타입에 대응하는 포매터 팩터리를 등록합니다. 이 팩터리는 MessagePack의 `Default` 및 `DefaultAot` 옵션에서 사용할 수 있습니다. Native AOT 또는 IL2CPP에서 사용자 정의 제네릭 객체를 직렬화 루트로 사용하는 경우, 필요한 닫힌 타입을 `MessagePackSerializable`로 선언합니다. 자세한 내용은 [MessagePack v4 마이그레이션 가이드](https://github.com/MessagePack-CSharp/MessagePack-CSharp/tree/v4.0.0-rc.1#migrating-from-v3)를 참조하세요.
+MagicOnion은 애플리케이션이 시작될 때, 생성된 클라이언트의 인수 타입과 반환 타입에 대응하는 포매터 팩터리를 등록합니다. 이 팩터리는 MessagePack의 `Default` 및 `DefaultAot` 옵션에서 사용할 수 있습니다. Native AOT 또는 IL2CPP에서 사용자 정의 제네릭 객체를 직렬화 루트로 사용하는 경우, 필요한 닫힌 타입을 `MessagePackSerializable`로 선언합니다. 자세한 내용은 [MessagePack v4 마이그레이션 가이드](https://github.com/Cysharp/MessagePack-CSharp/blob/v4.0.0/doc/migrating_v3-v4.md)를 참조하세요.
 
 ## 소스 생성 옵션
 생성자의 명명된 인자로 옵션을 지정할 수 있습니다.

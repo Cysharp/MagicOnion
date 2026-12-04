@@ -22,7 +22,7 @@ using MagicOnion.Client;
 partial class MagicOnionGeneratedClientInitializer {}
 ```
 
-MagicOnion は起動時に生成されるクライアントの引数と戻り値の型に対応するフォーマッターファクトリーを登録します。それらは MessagePack の `Default` と `DefaultAot` から利用できます。Native AOT や IL2CPP で独自のジェネリックなオブジェクトをシリアライズのルートとして使う場合は必要な閉じた型を `MessagePackSerializable` で宣言してください。詳しくは [MessagePack v4 移行ガイド](https://github.com/MessagePack-CSharp/MessagePack-CSharp/tree/v4.0.0-rc.1#migrating-from-v3) を参照してください。
+MagicOnion は起動時に生成されるクライアントの引数と戻り値の型に対応するフォーマッターファクトリーを登録します。それらは MessagePack の `Default` と `DefaultAot` から利用できます。Native AOT や IL2CPP で独自のジェネリックなオブジェクトをシリアライズのルートとして使う場合は必要な閉じた型を `MessagePackSerializable` で宣言してください。詳しくは [MessagePack v4 移行ガイド](https://github.com/Cysharp/MessagePack-CSharp/blob/v4.0.0/doc/migrating_v3-v4.md) を参照してください。
 
 ## ソース生成オプション
 コンストラクターの名前付き引数でオプションを指定できます。
