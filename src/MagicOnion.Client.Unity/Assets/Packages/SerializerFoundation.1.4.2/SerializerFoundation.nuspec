@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>SerializerFoundation</id>
-    <version>1.4.1</version>
+    <version>1.4.2</version>
     <authors>Cysharp</authors>
     <license type="expression">MIT</license>
     <licenseUrl>https://licenses.nuget.org/MIT</licenseUrl>
@@ -12,7 +12,7 @@
     <description>High performance serialization infrastructure for C#.</description>
     <copyright>© Cysharp, Inc.</copyright>
     <tags>serializer,serialization,buffer,performance</tags>
-    <repository type="git" url="https://github.com/Cysharp/SerializerFoundation" commit="0698b17f8d733c28404996abf2f7c128eba9ad73" />
+    <repository type="git" url="https://github.com/Cysharp/SerializerFoundation" commit="fb988369344dfe3daa84a0637a6d4c9c74f5f8af" />
     <dependencies>
       <group targetFramework="net9.0" />
       <group targetFramework=".NETStandard2.0">

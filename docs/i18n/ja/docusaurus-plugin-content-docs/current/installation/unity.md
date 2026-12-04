@@ -56,7 +56,7 @@ Unity 向けに GrpcChannel をラップした、より開発に役立つ機能�
 ## UnityEngine.Vector3 などの Unity 固有型を使用する
 `UnityEngine.Vector2`, `UnityEngine.Vector3` などの Unity に固有な型を使用するには追加のパッケージのインストールが必要です。
 
-Unity プロジェクトに MessagePack v4 の Unity パッケージを、サーバーに NuGet パッケージの `MessagePack.UnityShims` をインストールします。両側で `WithUnity()` により Unity 用フォーマッターファクトリを追加した MessagePack オプションを使用します。[MessagePack v4 の Unity 設定](https://github.com/MessagePack-CSharp/MessagePack-CSharp/tree/v4.0.0-rc.1#unity)
+Unity プロジェクトに MessagePack v4 の Unity パッケージを、サーバーに NuGet パッケージの `MessagePack.UnityShims` をインストールします。両側で `WithUnity()` により Unity 用フォーマッターファクトリを追加した MessagePack オプションを使用します。[MessagePack v4 の Unity 設定](https://github.com/Cysharp/MessagePack-CSharp/tree/v4.0.0#unity-support)
 
 ## IL2CPP での動作
 

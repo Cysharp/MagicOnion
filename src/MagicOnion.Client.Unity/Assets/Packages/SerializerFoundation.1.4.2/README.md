@@ -162,7 +162,7 @@ finally
 }
 ```
 
-When the message has to be post-processed before it reaches its destination, `GetWrittenSegments()` returns a `BufferSegments`: a borrowed, zero-copy view of the written message, valid until the next write or Dispose. Each segment is a non-empty `ReadOnlySpan<byte>`, so a compressor or framing layer that accepts segmented input can consume it directly. Iterate with `TryGetNext`; `Reset()` restarts from the first segment. `SegmentCount` gives the number of segments up front, so a header that depends on it (a block count, a length table) can be written without a counting pass, and `Length` gives the total byte count.
+When the message has to be post-processed before it reaches its destination, `GetWrittenSegments()` returns a `BufferSegments`: a borrowed, zero-copy view of the written message, valid until the next write or Dispose. Each segment is a non-empty `ReadOnlySpan<byte>`, so a compressor or framing layer that accepts segmented input can consume it directly. Iterate with `TryGetNext`; `Reset()` restarts from the first segment. `SegmentCount` gives the number of segments up front, so a header that depends on it (a block count, a length table) can be written without a counting pass, and `Length` gives the total byte count. Finish with the view before disposing the buffer: afterwards `TryGetNext` throws `ObjectDisposedException` for a segment that lived in pooled storage, rather than reading memory that has gone back to the pool.
 
 ```csharp
 var segments = buffer.GetWrittenSegments();
@@ -187,6 +187,8 @@ finally
 }
 await pipeWriter.FlushAsync();
 ```
+
+A write into an `IBufferWriter<byte>` cannot be taken back. Staged bytes are committed each time a window fills, and `Dispose` commits whatever is still staged, including when the formatter threw part-way through. After a failed serialization the writer therefore holds a truncated message: discard or reset the writer, or close the connection, instead of writing the next message after it. When the destination must receive either the whole message or nothing, serialize into an `ArrayPoolListWriteBuffer` first and copy it to the destination only on success.
 
 `SerializerFoundation.WriteBufferExtensions.GetReference` is a by-reference shortcut for `GetSpan` with the same contract. For example, an encoder can write a little-endian integer through `Unsafe.WriteUnaligned`:
 
@@ -398,7 +400,7 @@ Beyond the built-in `IWriteBuffer` / `IReadBuffer` implementations, you can prov
 | `GetSpan(sizeHint)` | A writable span of at least `sizeHint` bytes; `0` returns some non-empty span; negative throws `ArgumentOutOfRangeException`. A size the buffer cannot provide throws `InvalidOperationException` when it is out of room, or lets the failed allocation surface when it grows by allocating (`OutOfMemoryException` past the largest possible array). Valid until the next `GetSpan`, `Flush` or `Dispose`. |
 | `Advance(bytesWritten)` | Commits the leading bytes of the last span; negative or beyond the span throws `InvalidOperationException`. The rest of the span stays writable. |
 | `Flush()` | Pushes buffered bytes to the destination when there is one; otherwise a no-op. May invalidate a held span. |
-| `Dispose()` | Commits or releases the buffer's own state. Called once by the owner. |
+| `Dispose()` | Commits or releases the buffer's own state, on a failure path as well: a buffer that commits to a destination leaves there whatever was written before the failure. Called once by the owner. |
 
 | `IReadBuffer` | Contract |
 | --- | --- |
@@ -456,10 +458,10 @@ The package bundles Roslyn analyzers that check the buffer contract at compile t
 | ID | Description |
 | --- | --- |
 | SF001 | `IWriteBuffer` / `IReadBuffer` implementations must be structs. Every consuming API constrains buffers to `struct`, so a class implementation compiles at its declaration and is unusable at every call site. |
-| SF002 | Buffer structs are single-owner and must not be copied. A copy diverges silently (two write indexes over one window) and double-returns pooled arrays at Dispose. |
+| SF002 | Buffer structs are single-owner and must not be copied. A copy diverges silently (two write indexes over one window) and double-returns pooled arrays at Dispose. A struct that holds one by value must be marked `[NonCopyable]`. |
 | SF003 | Virtual methods marked `[RequireOverride]` must be overridden by concrete derived types that can access them. |
 
-SF002 is the one you will meet. Implementing a buffer interface is the non-copyable marker, so buffers need no attribute. A struct that is not a buffer but holds one by value, such as a serializer's reader or writer, opts in with `[NonCopyable]` (`SerializerFoundation.CodeAnalysis`) and is checked by the same rules. The analyzer catches common copy mistakes in serializer code: by-value parameters and extension receivers, `in` / `ref readonly` parameters (the callee mutates a defensive copy), local and field initialization from another buffer, boxing, capture in a tuple or array initializer, `foreach`, pattern matching, `with`, by-value properties, yielding an existing buffer, and mutation through a `readonly` reference. It is a guard against common mistakes, not a complete ownership checker: callers still need to keep buffers single-owner and pass them by `ref`.
+SF002 is the one you will meet. Implementing a buffer interface is the non-copyable marker, so buffers need no attribute. A struct that is not a buffer but holds one by value, such as a serializer's reader or writer, must be marked `[NonCopyable]` (`SerializerFoundation.CodeAnalysis`): a copy of it copies the buffer inside, so SF002 reports a single-owner field in an unmarked struct, and a marked struct is checked by the same rules as a buffer. The requirement repeats at every layer, so a struct that wraps a marked reader or writer is marked as well. Classes need no marker, because an instance is reached by reference. The analyzer catches common copy mistakes in serializer code: by-value parameters and extension receivers, `in` / `ref readonly` parameters (the callee mutates a defensive copy), local and field initialization from another buffer, boxing, capture in a tuple or array initializer, `foreach`, pattern matching, `with`, by-value properties, returning a captured local from a lambda or local function, yielding an existing buffer, and mutation through a `readonly` reference. It is a guard against common mistakes, not a complete ownership checker: callers still need to keep buffers single-owner and pass them by `ref`.
 
 ```csharp
 void ByValue(ArrayPoolListWriteBuffer buffer) { }    // SF002
@@ -472,7 +474,7 @@ var copy = buffer;                                 // SF002: copied by assignmen
 [NonCopyable]
 public ref struct MyWriter<TBuffer> where TBuffer : struct, IWriteBuffer, allows ref struct
 {
-    TBuffer buffer; // a copy of MyWriter would copy the buffer too, so MyWriter follows the same rules
+    TBuffer buffer; // a copy of MyWriter would copy the buffer too: without [NonCopyable] this field is SF002
 }
 ```
 
