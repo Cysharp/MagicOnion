@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <VersionPrefix>7.12.0</VersionPrefix>
+    <VersionPrefix>8.0.0-preview.1</VersionPrefix>
   </PropertyGroup>
 
   <PropertyGroup>
