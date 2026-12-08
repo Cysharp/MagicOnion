@@ -129,7 +129,6 @@ jobs:
 
   publish-package:
     needs: [validate-release, create-release]
-    if: ${{ !inputs.dry-run }}
     permissions:
       contents: read
       id-token: write # required for NuGet Trusted Publish in the calling repository
@@ -141,6 +140,7 @@ jobs:
           artifact-name: nuget
           user: ${{ secrets.NUGET_USER }}
           version: ${{ needs.validate-release.outputs.version }}
+          dry-run: ${{ inputs.dry-run }}
 
   cleanup:
     if: ${{ always() && needs.update-packagejson.outputs.is-branch-created == 'true' }}
