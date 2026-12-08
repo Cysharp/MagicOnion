@@ -10,7 +10,7 @@
     <IsPackable>true</IsPackable>
     <PackageId>MagicOnion.Serialization.MemoryPack</PackageId>
     <Description>MagicOnion extension package for serialization using MemoryPack.</Description>
-    <VersionSuffix>preview</VersionSuffix>
+    <VersionSuffix Condition="!$(VersionPrefix.Contains('-'))">preview</VersionSuffix>
   </PropertyGroup>
 
   <ItemGroup>
