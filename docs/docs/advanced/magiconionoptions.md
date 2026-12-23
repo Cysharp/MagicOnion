@@ -9,7 +9,7 @@ Configure `MagicOnionOptions` with `services.AddMagicOnion(options => { ... })` 
 | `IList<StreamingHubFilterDescriptor>` Global StreamingHub filters. | GlobalStreamingHubFilters |
 | `IGroupRepositoryFactory` DefaultGroupRepositoryFactory | Default GroupRepository factory for StreamingHub, default is ``. |
 | `bool` IsReturnExceptionStackTraceInErrorDetail | If true, MagicOnion handles exception ownself and send to message. If false, propagate to gRPC engine. Default is false. |
-| `MessagePackSerializerOptions` SerializerOptions | MessagePack serialization resolver. Default is used ambient default(MessagePackSerializer.DefaultOptions). |
+| `MessagePackSerializerOptions` SerializerOptions | MessagePack serialization resolver. Default is used ambient default(MessagePackSerializerOptions.Default). |
 | `int?` StreamingHubResponseQueueMaxLength | Maximum number of responses waiting in each StreamingHub connection's response queue. Default is 1,024; `null` disables the count limit. |
 | `long?` StreamingHubResponseQueueMaxSize | Maximum total serialized payload size in bytes waiting in each StreamingHub connection's response queue. Default is 16 MiB (16,777,216 bytes); `null` disables the size limit. |
 

@@ -9,4 +9,4 @@
 | `IList<StreamingHubFilterDescriptor>` GlobalStreamingHubFilters | 전역 StreamingHub 필터 |
 | `IGroupRepositoryFactory` DefaultGroupRepositoryFactory | StreamingHub를 위한 기본 GroupRepository 팩토리, 기본값은 `` |
 | `bool` IsReturnExceptionStackTraceInErrorDetail | true인 경우, MagicOnion이 예외를 자체적으로 처리하여 메시지로 전송. false인 경우, gRPC 엔진으로 전파. 기본값은 false |
-| `MessagePackSerializerOptions` SerializerOptions | MessagePack 직렬화 리졸버. 기본값은 ambient default(MessagePackSerializer.DefaultOptions) 사용 |
+| `MessagePackSerializerOptions` SerializerOptions | MessagePack 직렬화 리졸버. 기본값은 ambient default(MessagePackSerializerOptions.Default) 사용 |
