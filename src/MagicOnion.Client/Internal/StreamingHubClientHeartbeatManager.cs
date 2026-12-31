@@ -140,7 +140,7 @@ internal class StreamingHubClientHeartbeatManager : IAsyncDisposable
             _ = reader.ReadMessageType();
             var (sentSequence, clientSentAtElapsedMsFromOrigin) = reader.ReadClientHeartbeatResponse();
 
-            if (sentSequence == sequence - 1/* NOTE: Sequence already 1 advanced.*/)
+            if (sentSequence == (short)(sequence - 1)/* NOTE: Sequence already 1 advanced, and may have wrapped around.*/)
             {
                 // Cancel the running timeout cancellation timer.
                 timeoutTokenSource.CancelAfter(Timeout.InfiniteTimeSpan);
